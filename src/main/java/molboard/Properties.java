@@ -19,6 +19,7 @@ final class Properties extends JDialog {
     Properties(Window owner, Canvas c) {
         super(owner, "Properties");
         canvas = c;
+        later.setRepeats(false);
         what.setBorder(BorderFactory.createEmptyBorder(8, 12, 4, 12));
         add(what, BorderLayout.NORTH);
         add(tabs);
@@ -212,9 +213,11 @@ final class Properties extends JDialog {
         Page p = canvas.page();
         List<Atom> t = canvas.targetAtoms();
         boolean sel = p.hasSelection();
-        Set<Look> looks = new HashSet<>();
-        if (atoms) t.forEach(a -> looks.add(Look.of(a)));
-        if (bonds) p.bonds.stream().filter(b -> !sel || b.sel).forEach(b -> looks.add(Look.of(b)));
+        // Most objects share the same style object, and comparing the contents is slow.
+        Set<Look> shared = Collections.newSetFromMap(new IdentityHashMap<>());
+        if (atoms) t.forEach(a -> shared.add(Look.of(a)));
+        if (bonds) p.bonds.stream().filter(b -> !sel || b.sel).forEach(b -> shared.add(Look.of(b)));
+        Set<Look> looks = new HashSet<>(shared);
         if (looks.size() < 2) return;
         for (int i = 0; i < rows.size(); i += 2) {
             String k = rows.get(i) == null ? null : BEHIND.get((String) rows.get(i));
@@ -244,7 +247,15 @@ final class Properties extends JDialog {
     // ---- contents ------------------------------------------------------------------------------
 
     /** Rebuilds the window for the current selection. */
+    private final javax.swing.Timer later = new javax.swing.Timer(120, e -> refresh());
+
+    /** Refreshes the window once the changes stop coming; building all its fields takes a while. */
+    void refreshSoon() {
+        if (isVisible() && !own) later.restart();
+    }
+
     void refresh() {
+        later.stop();
         if (!isVisible() || own) return;
         String open = tabs.getSelectedIndex() < 0 ? "" : tabs.getTitleAt(tabs.getSelectedIndex());
         tabs.removeAll();

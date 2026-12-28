@@ -474,6 +474,19 @@ final class Painter {
         if (f.strike) g.fill(new Rectangle2D.Double(x, y - f.fontSize * 0.28, tw, t));
     }
 
+    /** Unpacked pictures, shared by all copies of an object in the undo history. */
+    private static final Map<byte[], java.awt.image.BufferedImage> PICTURES = new WeakHashMap<>();
+
+    private static synchronized java.awt.image.BufferedImage picture(byte[] data) {
+        return PICTURES.computeIfAbsent(data, d -> {
+            try {
+                return javax.imageio.ImageIO.read(new ByteArrayInputStream(d));
+            } catch (java.io.IOException e) {
+                return null;
+            }
+        });
+    }
+
     private static Color fade(Color c, double opacity) {
         return c == null || opacity >= 1 ? c : new Color(c.getRed(), c.getGreen(), c.getBlue(), (int) Math.round(c.getAlpha() * Math.max(0, opacity)));
     }
@@ -613,12 +626,7 @@ final class Painter {
                     g.fill(Text.at(f.above, r.x + r.width + 0.8, r.y + f.fontSize * 0.4, f.fontSize * 0.8, f.family, style(f), false));
             }
             case IMAGE -> {
-                if (f.decoded == null && f.image != null)
-                    try {
-                        f.decoded = javax.imageio.ImageIO.read(new ByteArrayInputStream(f.image));
-                    } catch (java.io.IOException e) {
-                        f.image = null;
-                    }
+                if (f.decoded == null && f.image != null) f.decoded = picture(f.image);
                 if (f.decoded != null) {
                     AffineTransform t = AffineTransform.getTranslateInstance(r.x, r.y);
                     t.scale(r.width / f.decoded.getWidth(), r.height / f.decoded.getHeight());

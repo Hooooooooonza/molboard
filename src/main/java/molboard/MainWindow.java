@@ -1073,20 +1073,24 @@ final class MainWindow extends JFrame implements Canvas.Host {
         boolean s = canvas.page().hasSelection();
         cutButton.setEnabled(s);
         copyButton.setEnabled(!canvas.page().isEmpty());
-        if (properties != null) properties.refresh();
+        if (properties != null) properties.refreshSoon();
         formulaTimer.restart();
     }
 
+    private final Latest<String> formula = new Latest<>();
+
+    /** Formula and mass of the selection in the status bar, worked out in the background. */
     private void updateFormula() {
-        String s = "";
-        if (!canvas.page().atoms.isEmpty())
+        Page p = canvas.page().copy();
+        formula.ask(() -> {
+            if (p.atoms.isEmpty()) return "";
             try {
-                var f = Chem.sum(canvas.page());
-                s = f.text() + "    " + String.format(Locale.ROOT, "%.3f g/mol", Chem.mass(f.formula())) + f.note();
+                var f = Chem.sum(p);
+                return f.text() + "    " + String.format(Locale.ROOT, "%.3f g/mol", Chem.mass(f.formula())) + f.note();
             } catch (Exception e) {
-                s = e.getMessage() == null ? "" : e.getMessage();
+                return e.getMessage() == null ? "" : e.getMessage();
             }
-        formulaLabel.setText(s);
+        }, formulaLabel::setText);
     }
 
     @Override

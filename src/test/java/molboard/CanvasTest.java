@@ -7,6 +7,7 @@ import java.awt.event.InputEvent;
 import java.awt.event.KeyEvent;
 import java.awt.event.MouseEvent;
 import java.awt.image.BufferedImage;
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -501,6 +502,30 @@ class CanvasTest {
         assertEquals(4.2, f.fontSize, 1e-9);
         assertTrue(Rich.layout(f, 0).rows.size() < rows);
         assertEquals(30, f.frame().x, 0.5);
+    }
+
+    @Test
+    void onlyTheLastBackgroundResultCounts() throws Exception {
+        Latest<Integer> l = new Latest<>();
+        List<Integer> got = java.util.Collections.synchronizedList(new java.util.ArrayList<>());
+        var ran = new java.util.concurrent.atomic.AtomicInteger();
+        var end = new java.util.concurrent.CountDownLatch(1);
+        javax.swing.SwingUtilities.invokeAndWait(() -> {
+            for (int i = 0; i < 50; i++) {
+                int k = i;
+                l.ask(() -> {
+                    ran.incrementAndGet();
+                    if (k == 0) throw new IllegalStateException("on purpose");
+                    return k;
+                }, v -> {
+                    got.add(v);
+                    end.countDown();
+                });
+            }
+        });
+        assertTrue(end.await(10, java.util.concurrent.TimeUnit.SECONDS));
+        assertEquals(List.of(49), got);
+        assertEquals(2, ran.get());
     }
 
     @Test

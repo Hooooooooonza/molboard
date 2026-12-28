@@ -244,13 +244,31 @@ final class Canvas extends JComponent {
 
     void changed() {
         page().reindex();
-        descriptors = null;
+        stale = true;
         host.documentChanged();
         host.selectionChanged();
         repaint();
     }
 
-    private Map<Object, String> descriptors;
+    /** R/S and E/Z labels; they are worked out in the background, until then the previous ones stay. */
+    private Map<Object, String> descriptors = Map.of();
+    private boolean stale = true;
+    private final Latest<Map<Object, String>> labelling = new Latest<>();
+
+    private void label() {
+        stale = false;
+        Page copy = page().copy();
+        List<Object> atoms = List.copyOf(page().atoms), bonds = List.copyOf(page().bonds);
+        labelling.ask(() -> {
+            Map<Object, String> found = Chem.descriptors(copy), out = new IdentityHashMap<>();
+            for (int i = 0; i < atoms.size(); i++) if (found.containsKey(copy.atoms.get(i))) out.put(atoms.get(i), found.get(copy.atoms.get(i)));
+            for (int i = 0; i < bonds.size(); i++) if (found.containsKey(copy.bonds.get(i))) out.put(bonds.get(i), found.get(copy.bonds.get(i)));
+            return out;
+        }, m -> {
+            descriptors = m;
+            repaint();
+        });
+    }
 
     void setTool(Tool t) {
         finishBuilding();
@@ -1295,7 +1313,9 @@ final class Canvas extends JComponent {
         g.scale(zoom, zoom);
         g.translate(PAD, PAD);
         g.setColor(new Color(0, 0, 0, 50));
-        g.fill(new Rectangle2D.Double(0.6, 0.6, doc.width, doc.height));
+        // Only the parts of the shadow that can be seen; filling all of it is slow.
+        g.fill(new Rectangle2D.Double(doc.width, 0.6, 0.6, doc.height));
+        g.fill(new Rectangle2D.Double(0.6, doc.height, doc.width - 0.6, 0.6));
         g.setColor(paper);
         g.fill(new Rectangle2D.Double(0, 0, doc.width, doc.height));
         Color faint = dark ? new Color(255, 255, 255, 38) : new Color(0, 0, 0, 34);
@@ -1308,7 +1328,12 @@ final class Canvas extends JComponent {
         }
         g.setStroke(dash(hair));
         double m = doc.margin;
-        g.draw(new Rectangle2D.Double(m, m, doc.width - 2 * m, doc.height - 2 * m));
+        // Line by line: a smooth outline costs as much as the area it encloses.
+        double right = doc.width - m, bottom = doc.height - m;
+        g.draw(new Line2D.Double(m, m, right, m));
+        g.draw(new Line2D.Double(m, bottom, right, bottom));
+        g.draw(new Line2D.Double(m, m, m, bottom));
+        g.draw(new Line2D.Double(right, m, right, bottom));
 
         Painter t = new Painter();
         t.ink = ink;
@@ -1316,7 +1341,7 @@ final class Canvas extends JComponent {
         t.screen = true;
         t.aromaticCircles = doc.aromatic;
         if (doc.stereoLabels) {
-            if (descriptors == null && !down) descriptors = Chem.descriptors(page());
+            if (stale && !down) label();
             t.descriptors = descriptors;
         }
         if (editor != null) {
