@@ -1,0 +1,111 @@
+# MolBoard
+
+[English](README.md)
+
+Editor chemických struktur v Javě pro Windows a Linux. Rozmístění nástrojů a ovládání myší je blízké tomu, na co jsou zvyklí uživatelé ChemSketche; program, ikony i formát souborů jsou vlastní.
+
+![Okno MolBoardu](docs/screenshot.png)
+
+## Spuštění
+
+Hotový balíček ze stránky **Releases** má vlastní Javu, nic dalšího nepotřebuje:
+
+- **Windows** – rozbalte `MolBoard-windows-x64.zip` a spusťte `MolBoard.exe`. Program není podepsaný, takže SmartScreen může při prvním spuštění varovat (Další informace → Přesto spustit).
+- **Linux** – rozbalte `MolBoard-linux-x64.tar.gz` a spusťte `MolBoard/bin/MolBoard`.
+
+Ze zdrojového kódu, s JDK 21 nebo novějším a Mavenem:
+
+    ./molboard.sh              # Linux: spustí (poprvé i sestaví)
+    molboard.bat               # Windows: totéž
+    ./add-to-menu.sh           # Linux: přidá do nabídky aplikací
+    mvn package                # sestaví a otestuje, výsledek je target/molboard.jar
+
+Po změně zdrojového kódu spusťte `mvn package`, spouštěcí skripty samy znovu nesestavují.
+
+## Volby nástrojů
+
+Tlačítka s malým trojúhelníkem mají další volby. Otevře je pravé tlačítko myši nebo klik na trojúhelník: indexy R skupin,
+zaoblení a zakončení oblých šipek, tloušťka a čárkování čar, začátek číslování. Hotový objekt upravíte dvojklikem (vlastnosti).
+
+## Vlastnosti a styly
+
+Dvojklik na objekt (nebo Alt+Shift+S) otevře Properties. Změny se ukazují hned a jdou vrátit.
+
+- **Structure, Atom, Bond** – písmo, velikosti, tloušťky, klín, šrafování, barvy, náboj, izotop, volné páry (dvě tečky nebo čárka) a další. Platí jen pro výběr; bez výběru pro celou stránku.
+- **Object, Line, Fill, Text** – přesná poloha a rozměry, natočení, čáry a hroty šipek, výplň, průhlednost, stín, zarovnání textu.
+- Délky lze psát s jednotkou: `2 pt`, `0,5 mm`, `1 cm`. Výchozí jednotka je v Options → Preferences.
+- Styly se dají uložit pod jménem. **Set as Default** platí pro nové kresby, hotové si vzhled nechají. Vestavěné jsou mimo jiné dva styly pro články.
+- Štětec v horní liště přenese styl z jednoho objektu na další.
+
+## Další nástroje
+
+| | |
+|---|---|
+| Kovové komplexy, proměnná poloha substituentu | vybrat kruh, pak tlačítko vazby do středu kruhu |
+| Delokalizační křivka | vybrat kruh nebo řetězec, pak tlačítko s přerušovaným kruhem |
+| R/S a E/Z klikem, volné páry, hmotnosti fragmentů | tlačítka v lištách |
+| Tautomery, stereoizomery, kontrola struktury, peptidy | nabídka Tools |
+| Tabulka, bublina, symboly, orbitaly a diagramy | režim Draw, levá lišta |
+| Seskupení (Ctrl+G), rozmístění, spojení čar | režim Draw, nabídka Object |
+
+**Vkládání (Ctrl+V)**: kopie visí na kurzoru jako šedý náhled a kliknutím se položí. U cizí molekuly přiskočí atomem na atom;
+zakroužkované atomy se spojí, kruhy se zfúzují. Shift spojování vypne, Ctrl+klik vloží další kopii, šipky ← → otáčejí, Tab zrcadlí, Esc ruší.
+Vložení na původní místo je Ctrl+Shift+V.
+
+**Obrázky** (PNG, JPG, GIF, BMP) jdou vložit tlačítkem v režimu Draw, přes Ctrl+V nebo přetažením souboru na stránku.
+Klik je položí v původní velikosti, tažení určí velikost. Rohové úchyty drží poměr stran; přesné rozměry, natočení a průhlednost jsou v Properties.
+
+**Hledání v souborech** (Ctrl+Shift+U) prochází složku a hledá nakreslenou strukturu v `.mbd`, `.mol`, `.sdf`, `.smi` a `.inchi`.
+Dotaz může obsahovat popisky `A` (cokoli kromě H), `Q` (heteroatom), `X` (halogen), `M` (kov), `[N,O]`, `![C,H]` a dotazové vazby.
+
+## 3D pohled
+
+Tlačítko s kostkou nebo Ctrl+Shift+3 otevře strukturu (nebo výběr) ve zjednodušeném okně [Avogadra 2](https://github.com/OpenChemistry/avogadrolibs/releases/latest), které je potřeba nainstalovat zvlášť.
+Hledá se v `PATH`, na Linuxu i v `~/.local/bin` a na Windows v `Program Files\Avogadro2`; jiné umístění si program vyžádá.
+Geometrii počítá Open Babel přibalený u Avogadra nebo nainstalovaný v systému, záložně CDK.
+
+- **Linux** – Avogadro tu běží s oddělenou konfigurací, běžná instalace zůstává beze změny.
+- **Windows** – potřebuje Avogadro 2.1 nebo novější. Sdílí nastavení s běžným Avogadrem (velikost okna, styl zobrazení).
+
+## Soubory
+
+| | |
+|---|---|
+| Vlastní formát | `.mbd` |
+| Otevře | `.mbd`, `.mol`, `.sdf`, SMILES, InChI |
+| Uloží jako | PNG, SVG, PDF, MOL, SMILES, InChI, 3D MOL |
+
+Soubory `.sk2` přečíst neumí, převeďte je v ChemSketchi na `.mol`.
+
+## Název struktury
+
+Ctrl+Shift+I pojmenuje výběr nebo všechny struktury na stránce anglicky podle IUPAC. Potřebuje program Orthonym; při prvním použití ho MolBoard
+nabídne stáhnout. K tomu je třeba 64bitový Python 3.10 až 3.14 a asi 320 MB na disku. Po instalaci pracuje bez internetu. Je určený pro organickou chemii.
+Odinstaluje se smazáním složky `orthonym` ve složce s daty programu.
+
+## Reakční kalkulačka
+
+Nakreslete výchozí látky, šipku a produkty a stiskněte Ctrl+Shift+Q (tlačítko s vahami). Rovnice se sama vyčíslí;
+po zadání hmotnosti, látkového množství nebo objemu se dopočítá zbytek. Látky nakreslené nad šipkou se do rovnice nepočítají.
+Je-li na stránce víc šipek, vyberte tu, kterou chcete počítat.
+
+Automatické zálohy a vlastní šablony jsou v `~/.local/share/molboard`, na Windows v `%LOCALAPPDATA%\MolBoard`.
+
+## Zdrojový kód
+
+- `Atom`, `Bond`, `Fig`, `Page`, `Doc` – dokument a historie změn
+- `Elements`, `Labels`, `Chem` – valence, zkratky skupin, napojení na CDK
+- `Look`, `Properties` – vzhled struktur a okno vlastností; `Search`, `Sequence`, `Shapes` – hledání, peptidy, hotové tvary
+- `Ops`, `Template` – úpravy struktury, šablony a fúze kruhů
+- `Painter`, `Text` – vykreslování; `FileIO`, `Clip` – soubory a schránka
+- `Canvas`, `Tool` – plátno a nástroje; `MainWindow`, `Dialogs`, `Icons` – okno
+- `Viewer3D`, `Namer` – napojení na Avogadro a Orthonym
+
+`package.sh` vytvoří balíček s vlastní Javou pro systém, na kterém běží. Na GitHubu to pro Windows i Linux dělá `.github/workflows/build.yml`;
+štítek jako `v1.0.0` navíc vydá novou verzi.
+
+## Licence
+
+MIT, viz [LICENSE](LICENSE). Použité knihovny a jejich licence jsou v [THIRD-PARTY.md](THIRD-PARTY.md).
+
+MolBoard je nezávislý projekt a nemá nic společného s firmou ACD/Labs. ChemSketch je její produkt.
