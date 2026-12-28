@@ -60,12 +60,15 @@ Dotaz může obsahovat popisky `A` (cokoli kromě H), `Q` (heteroatom), `X` (hal
 
 ## 3D pohled
 
-Tlačítko s kostkou nebo Ctrl+Shift+3 otevře strukturu (nebo výběr) ve zjednodušeném okně [Avogadra 2](https://github.com/OpenChemistry/avogadrolibs/releases/latest), které je potřeba nainstalovat zvlášť.
-Hledá se v `PATH`, na Linuxu i v `~/.local/bin` a na Windows v `Program Files\Avogadro2`; jiné umístění si program vyžádá.
-Geometrii počítá Open Babel přibalený u Avogadra nebo nainstalovaný v systému, záložně CDK.
+Tlačítko s kostkou nebo Ctrl+Shift+3 spočítá prostorový tvar struktury (nebo výběru) a ukáže ho v samostatném okně. Nic dalšího není potřeba instalovat.
 
-- **Linux** – Avogadro tu běží s oddělenou konfigurací, běžná instalace zůstává beze změny.
-- **Windows** – potřebuje Avogadro 2.1 nebo novější. Sdílí nastavení s běžným Avogadrem (velikost okna, styl zobrazení).
+- Tažení otáčí, kolečko přibližuje, tažení pravým tlačítkem posouvá, Shift s tažením otáčí v rovině obrazovky. Fungují i šipky, + a −.
+- Klik na 2, 3 nebo 4 atomy změří vzdálenost, úhel nebo dihedrální úhel.
+- Obrázek jde zkopírovat nebo uložit jako PNG, souřadnice jako `.mol` nebo `.xyz` (například pro ORCA).
+
+![3D okno](docs/3d.png)
+
+Tvar je rozumný odhad ze silového pole s dodrženou stereochemií, ne kvantově chemický výpočet. U ohebných molekul je to jeden z mnoha možných tvarů.
 
 ## Soubory
 
@@ -73,7 +76,7 @@ Geometrii počítá Open Babel přibalený u Avogadra nebo nainstalovaný v syst
 |---|---|
 | Vlastní formát | `.mbd` |
 | Otevře | `.mbd`, `.mol`, `.sdf`, SMILES, InChI |
-| Uloží jako | PNG, SVG, PDF, MOL, SMILES, InChI, 3D MOL |
+| Uloží jako | PNG, SVG, PDF, MOL, SMILES, InChI, 3D MOL a XYZ |
 
 Soubory `.sk2` přečíst neumí, převeďte je v ChemSketchi na `.mol`.
 
@@ -99,7 +102,7 @@ Automatické zálohy a vlastní šablony jsou v `~/.local/share/molboard`, na Wi
 - `Ops`, `Template` – úpravy struktury, šablony a fúze kruhů
 - `Painter`, `Text` – vykreslování; `FileIO`, `Clip` – soubory a schránka
 - `Canvas`, `Tool` – plátno a nástroje; `MainWindow`, `Dialogs`, `Icons` – okno
-- `Viewer3D`, `Namer` – napojení na Avogadro a Orthonym
+- `Geometry`, `Scene3D`, `Viewer3D` – výpočet 3D tvaru, jeho vykreslení a okno; `Namer` – napojení na Orthonym
 
 `package.sh` vytvoří balíček s vlastní Javou pro systém, na kterém běží. Na GitHubu to pro Windows i Linux dělá `.github/workflows/build.yml`;
 štítek jako `v1.0.0` navíc vydá novou verzi.

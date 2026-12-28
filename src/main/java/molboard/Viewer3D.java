@@ -2,347 +2,478 @@ package molboard;
 
 import org.openscience.cdk.interfaces.IAtom;
 import org.openscience.cdk.interfaces.IAtomContainer;
-import org.openscience.cdk.io.MDLV2000Reader;
 import org.openscience.cdk.io.MDLV2000Writer;
 import org.openscience.cdk.silent.SilentChemObjectBuilder;
 
+import javax.swing.*;
+import javax.vecmath.Matrix3d;
+import javax.vecmath.Point2d;
 import javax.vecmath.Point3d;
-import java.io.*;
-import java.net.StandardProtocolFamily;
-import java.net.UnixDomainSocketAddress;
-import java.nio.ByteBuffer;
-import java.nio.channels.SocketChannel;
+import java.awt.*;
+import java.awt.event.*;
+import java.awt.geom.Ellipse2D;
+import java.awt.image.BufferedImage;
+import java.io.File;
+import java.io.StringWriter;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.*;
 import java.util.*;
-import java.util.concurrent.TimeUnit;
+import java.util.List;
 
-/**
- * 3D view of the drawing in a stripped-down Avogadro 2 window. Avogadro runs with a configuration of its own,
- * so the user's regular installation is not affected, and receives molecules over its local socket.
- */
-final class Viewer3D {
-    enum Style {
-        BALLS("Ball and Stick", "BallStick"), STICKS("Sticks", "Licorice"), SPACE("Space Filling", "VanDerWaals"), WIRES("Wireframe", "Wireframe");
+/** Window with the 3D shape of the drawing: turning, measuring and saving. */
+final class Viewer3D extends JFrame {
+    private static final String HELP = "Drag to turn, wheel to zoom, right drag to move. Click 2 to 4 atoms to measure.";
 
-        final String title, key;
+    private Scene3D scene;
+    private String name = "structure";
+    private final List<Integer> picked = new ArrayList<>();
+    private final View view = new View();
+    private final JLabel status = new JLabel(HELP);
+    private final JComboBox<Scene3D.Style> style = new JComboBox<>(Scene3D.Style.values());
+    private final JCheckBox hydrogens = new JCheckBox("Hydrogens", true), labels = new JCheckBox("Labels"), spin = new JCheckBox("Spin"), white = new JCheckBox("White");
+    private final javax.swing.Timer timer = new javax.swing.Timer(33, e -> {
+        scene.rotate(0, 0.02, 0);
+        view.repaint();
+    });
 
-        Style(String title, String key) {
-            this.title = title;
-            this.key = key;
-        }
-    }
+    // ---- shape ---------------------------------------------------------------------------------
 
-    /** Hides everything except the 3D scene. */
-    private static final String QSS = """
-            QMenuBar, QToolBar, QStatusBar, QMainWindow > QTabBar, QDockWidget, QDockWidget > *,
-            Avogadro--QtGui--ContainerWidget QPushButton, Avogadro--QtGui--ContainerWidget QToolButton, Avogadro--QtGui--ContainerWidget QLabel {
-              min-width: 0px; max-width: 0px; min-height: 0px; max-height: 0px; border: 0; padding: 0; margin: 0; }
-            QMainWindow { background: black; }
-            QMainWindow::separator { width: 0px; height: 0px; background: black; }
-            """;
-
-    private Process process;
-    private Path socket;
-    private Style running;
-
-    /** The Avogadro executable: the configured one, or the first found in the usual places; null if there is none. */
-    static Path locate() {
-        String set = Settings.PREFS.get("avogadro", "");
-        if (!set.isEmpty() && Files.isRegularFile(Path.of(set)) && Files.isExecutable(Path.of(set))) return Path.of(set);
-        List<String> dirs = Settings.searchPath();
-        if (Settings.WINDOWS) for (String v : new String[]{"ProgramW6432", "ProgramFiles"}) dirs.add(System.getenv().getOrDefault(v, "C:\\Program Files") + "\\Avogadro2\\bin");
-        else dirs.add(System.getProperty("user.home") + "/.local/bin");
-        return Settings.program(dirs, "avogadro2", "avogadro");
-    }
-
-    // ---- geometry ------------------------------------------------------------------------------
-
-    /** Molfile with 3D coordinates and explicit hydrogens; separate molecules are placed side by side. */
-    static String molfile3d(Page p, Collection<Atom> which, Path avogadro) throws Exception {
+    /** The drawn molecules in 3D with explicit hydrogens, turned like in the drawing and placed side by side. */
+    static IAtomContainer shape(Page drawing) throws Exception {
         IAtomContainer all = SilentChemObjectBuilder.getInstance().newAtomContainer();
-        Set<Atom> wanted = Collections.newSetFromMap(new IdentityHashMap<>());
-        wanted.addAll(which);
-        double right = 0;
-        try (Babel babel = Babel.open(avogadro)) {
-            for (List<Atom> comp : p.components(which)) {
-                comp.removeIf(a -> !wanted.contains(a));
-                IAtomContainer m = embed(Chem.toCdk(Chem.isolate(p, comp)), babel);
-                double lo = 1e9, hi = -1e9, cy = 0, cz = 0;
-                for (IAtom a : m.atoms()) {
-                    lo = Math.min(lo, a.getPoint3d().x);
-                    hi = Math.max(hi, a.getPoint3d().x);
-                    cy += a.getPoint3d().y / m.getAtomCount();
-                    cz += a.getPoint3d().z / m.getAtomCount();
-                }
-                double shift = all.isEmpty() ? 0 : right + 3.5 - lo;
-                for (IAtom a : m.atoms()) {
-                    Point3d q = a.getPoint3d();
-                    a.setPoint3d(new Point3d(q.x + shift, q.y - cy, q.z - cz));
-                }
-                right = hi + shift;
-                all.add(m);
-            }
+        Page p = drawing.copy();
+        // A bond to the centre of a ring becomes a bond to each of its atoms; their hydrogens stay as they were.
+        for (Atom a : List.copyOf(p.anchors)) {
+            if (!Chem.haptic(a)) continue;
+            List<Atom> ring = List.copyOf(a.group), metals = a.bonds.stream().map(b -> b.other(a)).toList();
+            for (Atom x : ring) x.hydrogens = Elements.hydrogens(x);
+            for (Atom x : metals) x.hydrogens = Elements.hydrogens(x);
+            p.remove(a);
+            for (Atom m : metals) for (Atom x : ring) if (p.bondBetween(m, x) == null) p.addBond(m, x, 1);
         }
+        p.reindex();
+        List<List<Atom>> parts = new ArrayList<>(p.components(p.atoms));
+        parts.sort(Comparator.comparingDouble(c -> c.stream().mapToDouble(a -> a.x).average().orElse(0)));
+        double right = 0;
+        for (List<Atom> c : parts) {
+            IAtomContainer m = Geometry.build(Chem.toCdk(Chem.isolate(p, c)));
+            align(m);
+            double lo = 1e9, hi = -1e9, cy = 0, cz = 0;
+            for (IAtom a : m.atoms()) {
+                lo = Math.min(lo, a.getPoint3d().x);
+                hi = Math.max(hi, a.getPoint3d().x);
+                cy += a.getPoint3d().y / m.getAtomCount();
+                cz += a.getPoint3d().z / m.getAtomCount();
+            }
+            double shift = all.isEmpty() ? 0 : right + 3.5 - lo;
+            for (IAtom a : m.atoms()) {
+                Point3d q = a.getPoint3d();
+                a.setPoint3d(new Point3d(q.x + shift, q.y - cy, q.z - cz));
+            }
+            right = hi + shift;
+            all.add(m);
+        }
+        return all;
+    }
+
+    /** Turns the shape so that it looks as much as possible like the drawing. */
+    static void align(IAtomContainer m) {
+        List<Point3d> a = new ArrayList<>(), b = new ArrayList<>();
+        for (IAtom x : m.atoms()) {
+            Point2d q = x.getPoint2d();
+            if (q == null || x.getAtomicNumber() == 1 && x.getBondCount() > 0) continue;
+            a.add(new Point3d(x.getPoint3d()));
+            b.add(new Point3d(q.x, q.y, 0));
+        }
+        if (a.size() < 2) return;
+        Point3d ca = new Point3d(), cb = new Point3d();
+        a.forEach(ca::add);
+        b.forEach(cb::add);
+        ca.scale(1.0 / a.size());
+        cb.scale(1.0 / b.size());
+        double[][] s = new double[3][3];
+        double norm = 0;
+        for (int i = 0; i < a.size(); i++) {
+            Point3d u = a.get(i), v = b.get(i);
+            u.sub(ca);
+            v.sub(cb);
+            double[] p = {u.x, u.y, u.z}, q = {v.x, v.y, v.z};
+            for (int j = 0; j < 3; j++) for (int k = 0; k < 3; k++) s[j][k] += p[j] * q[k];
+            norm += u.distance(new Point3d()) * v.distance(new Point3d());
+        }
+        // The best rotation is the main eigenvector of this matrix, taken as a quaternion (Horn 1987).
+        double[][] h = {{s[0][0] + s[1][1] + s[2][2], s[1][2] - s[2][1], s[2][0] - s[0][2], s[0][1] - s[1][0]},
+                {s[1][2] - s[2][1], s[0][0] - s[1][1] - s[2][2], s[0][1] + s[1][0], s[2][0] + s[0][2]},
+                {s[2][0] - s[0][2], s[0][1] + s[1][0], s[1][1] - s[0][0] - s[2][2], s[1][2] + s[2][1]},
+                {s[0][1] - s[1][0], s[2][0] + s[0][2], s[1][2] + s[2][1], s[2][2] - s[0][0] - s[1][1]}};
+        double[] q = {0.9, 0.31, 0.23, 0.17};
+        for (int it = 0; it < 500; it++) {
+            double[] r = new double[4];
+            double l = 0;
+            for (int i = 0; i < 4; i++) {
+                r[i] = norm * q[i];
+                for (int j = 0; j < 4; j++) r[i] += h[i][j] * q[j];
+                l += r[i] * r[i];
+            }
+            if (l < 1e-12) return;
+            for (int i = 0; i < 4; i++) q[i] = r[i] / Math.sqrt(l);
+        }
+        double w = q[0], x = q[1], y = q[2], z = q[3];
+        Matrix3d t = new Matrix3d(1 - 2 * (y * y + z * z), 2 * (x * y - w * z), 2 * (x * z + w * y), 2 * (x * y + w * z), 1 - 2 * (x * x + z * z), 2 * (y * z - w * x),
+                2 * (x * z - w * y), 2 * (y * z + w * x), 1 - 2 * (x * x + y * y));
+        for (IAtom c : m.atoms()) {
+            Point3d p = new Point3d(c.getPoint3d());
+            p.sub(ca);
+            t.transform(p);
+            c.setPoint3d(p);
+        }
+    }
+
+    // ---- files ---------------------------------------------------------------------------------
+
+    static String molfile(IAtomContainer m) throws Exception {
         StringWriter w = new StringWriter();
         try (MDLV2000Writer out = new MDLV2000Writer(w)) {
-            out.write(all);
+            out.write(m);
         }
         return w.toString();
     }
 
-    private static IAtomContainer embed(IAtomContainer m, Babel babel) throws Exception {
-        String problem = "Open Babel is not available";
-        if (babel != null) {
-            try {
-                String s = babel.run(Chem.molfile(m), "-imol", "-omol", "-h", "--gen3d");
-                try (MDLV2000Reader r = new MDLV2000Reader(new StringReader(s))) {
-                    IAtomContainer c = r.read(SilentChemObjectBuilder.getInstance().newAtomContainer());
-                    if (c.getAtomCount() == 1 || spatial(c)) return c;
-                    problem = "Open Babel found no geometry";
-                }
-            } catch (IOException | org.openscience.cdk.exception.CDKException e) {
-                problem = e.getMessage();
-            }
-        }
-        // CDK's own model builder covers the common organic structures.
+    static String xyz(IAtomContainer m, String title) {
+        StringBuilder b = new StringBuilder().append(m.getAtomCount()).append('\n').append(title.replaceAll("\\s+", " ")).append('\n');
+        for (IAtom a : m.atoms()) b.append(String.format(Locale.ROOT, "%-2s %12.6f %12.6f %12.6f%n", a.getSymbol(), a.getPoint3d().x, a.getPoint3d().y, a.getPoint3d().z).replace("\r", ""));
+        return b.toString();
+    }
+
+    /** Asks for a file and saves the coordinates; the ending decides about the format. */
+    static void save(Component parent, IAtomContainer m, String name) {
+        JFileChooser c = new JFileChooser(Settings.PREFS.get("dir", System.getProperty("user.home")));
+        var mol = new javax.swing.filechooser.FileNameExtensionFilter("Molfile (*.mol)", "mol");
+        var xyz = new javax.swing.filechooser.FileNameExtensionFilter("XYZ, for ORCA and other programs (*.xyz)", "xyz");
+        c.setAcceptAllFileFilterUsed(false);
+        c.addChoosableFileFilter(mol);
+        c.addChoosableFileFilter(xyz);
+        c.setFileFilter(Settings.PREFS.get("format3d", "mol").equals("xyz") ? xyz : mol);
+        c.setSelectedFile(new File(name + "-3d"));
+        if (c.showSaveDialog(parent) != JFileChooser.APPROVE_OPTION) return;
+        File f = c.getSelectedFile();
+        String e = FileIO.extension(f);
+        if (!e.equals("mol") && !e.equals("xyz")) f = new File(f.getPath() + "." + (e = c.getFileFilter() == xyz ? "xyz" : "mol"));
+        if (f.exists() && JOptionPane.showConfirmDialog(parent, f.getName() + " already exists. Replace it?", "MolBoard", JOptionPane.YES_NO_OPTION, JOptionPane.WARNING_MESSAGE) != JOptionPane.YES_OPTION)
+            return;
+        Settings.PREFS.put("format3d", e);
         try {
-            IAtomContainer c = m.clone();
-            org.openscience.cdk.tools.manipulator.AtomContainerManipulator.percieveAtomTypesAndConfigureAtoms(c);
-            org.openscience.cdk.tools.manipulator.AtomContainerManipulator.convertImplicitToExplicitHydrogens(c);
-            c = org.openscience.cdk.modeling.builder3d.ModelBuilder3D.getInstance(SilentChemObjectBuilder.getInstance())
-                    .generate3DCoordinates(c, false);
-            if (c.getAtomCount() == 1 || spatial(c)) return c;
-        } catch (Exception | LinkageError e) {
-            // report the first problem below
-        }
-        throw new IOException("No 3D geometry could be calculated for this structure (" + problem + ")");
-    }
-
-    private static boolean spatial(IAtomContainer c) {
-        Set<String> seen = new HashSet<>();
-        for (IAtom a : c.atoms()) {
-            Point3d q = a.getPoint3d();
-            if (q == null || Double.isNaN(q.x + q.y + q.z) || !seen.add(Math.round(q.x * 100) + " " + Math.round(q.y * 100) + " " + Math.round(q.z * 100))) return false;
-        }
-        return c.getAtomCount() > 0;
-    }
-
-    /** Open Babel, either the copy that comes with Avogadro or the one installed in the system. */
-    private static final class Babel implements Closeable {
-        private final String program;
-        private final Map<String, String> env = new HashMap<>();
-        private Process mount;
-
-        private Babel(String program) {
-            this.program = program;
-        }
-
-        static Babel open(Path avogadro) throws IOException {
-            if (avogadro != null && isAppImage(avogadro)) {
-                Process m = new ProcessBuilder(avogadro.toString(), "--appimage-mount").redirectError(ProcessBuilder.Redirect.DISCARD).start();
-                String dir = new BufferedReader(new InputStreamReader(m.getInputStream(), StandardCharsets.UTF_8)).readLine();
-                if (dir != null && Files.isExecutable(Path.of(dir, "usr/bin/obabel"))) {
-                    Babel b = new Babel(dir + "/usr/bin/obabel");
-                    b.mount = m;
-                    b.env.put("LD_LIBRARY_PATH", dir + "/usr/lib");
-                    b.env.put("BABEL_LIBDIR", dir + "/usr/lib/openbabel");
-                    try (DirectoryStream<Path> s = Files.newDirectoryStream(Path.of(dir, "usr/share/openbabel"))) {
-                        for (Path p : s) b.env.put("BABEL_DATADIR", p.toString());
-                    }
-                    return b;
-                }
-                m.destroy();
-            }
-            List<String> dirs = Settings.searchPath();
-            if (Settings.WINDOWS && avogadro != null && avogadro.getParent() != null) dirs.add(0, avogadro.getParent().toString());
-            Path p = Settings.program(dirs, "obabel");
-            if (p == null) return null;
-            Babel b = new Babel(p.toString());
-            if (Settings.WINDOWS && Files.isDirectory(p.resolveSibling("data"))) b.env.put("BABEL_DATADIR", p.resolveSibling("data").toString());
-            return b;
-        }
-
-        private static boolean isAppImage(Path p) throws IOException {
-            try (InputStream in = Files.newInputStream(p)) {
-                byte[] h = in.readNBytes(11);
-                return h.length == 11 && h[0] == 0x7F && h[8] == 'A' && h[9] == 'I' && h[10] == 2;
-            }
-        }
-
-        String run(String input, String... args) throws IOException, InterruptedException {
-            List<String> cmd = new ArrayList<>(List.of(program));
-            cmd.addAll(List.of(args));
-            Path in = Files.createTempFile("molboard", ".mol"), out = Files.createTempFile("molboard", ".mol");
-            try {
-                Files.writeString(in, input);
-                ProcessBuilder pb = new ProcessBuilder(cmd).redirectInput(in.toFile()).redirectOutput(out.toFile()).redirectError(ProcessBuilder.Redirect.DISCARD);
-                pb.environment().putAll(env);
-                Process p = pb.start();
-                if (!p.waitFor(60, TimeUnit.SECONDS)) {
-                    p.destroyForcibly();
-                    throw new IOException("the calculation took too long");
-                }
-                return Files.readString(out).replace("\r", "");
-            } finally {
-                Files.deleteIfExists(in);
-                Files.deleteIfExists(out);
-            }
-        }
-
-        @Override
-        public void close() {
-            if (mount != null) mount.destroy();
+            FileIO.write(f.toPath(), (e.equals("xyz") ? xyz(m, name) : molfile(m)).getBytes(StandardCharsets.UTF_8));
+        } catch (Exception x) {
+            Dialogs.error(parent, new Exception("Cannot save: " + x.getMessage()));
         }
     }
 
     // ---- window --------------------------------------------------------------------------------
 
-    /** Shows the molecule, starting the viewer when necessary. Blocks; call from a background thread. */
-    synchronized void show(String molfile, Style style, Path avogadro) throws Exception {
-        if (process != null && process.isAlive() && running != style) stop();
-        if (process == null || !process.isAlive()) start(style, avogadro);
-        String r = request("loadMolecule", "\"format\":\"mol\",\"content\":" + quote(molfile));
-        if (!r.contains("\"result\"")) throw new IOException("Avogadro refused the molecule");
-        if (Settings.WINDOWS) {
-            // There the style cannot come from a private configuration.
-            StringJoiner j = new StringJoiner(",");
-            for (Style s : Style.values()) j.add(quote(s.key) + ":" + (s == style));
-            request("setRenderTypes", j.toString());
+    Viewer3D() {
+        super("MolBoard 3D");
+        setDefaultCloseOperation(HIDE_ON_CLOSE);
+        try {
+            style.setSelectedItem(Scene3D.Style.valueOf(Settings.PREFS.get("style3d", "BALLS")));
+        } catch (IllegalArgumentException e) {
+            // an older or damaged setting
         }
-    }
-
-    private void start(Style style, Path avogadro) throws Exception {
-        Path dir = Files.createDirectories(Settings.dataDir().resolve("viewer").toAbsolutePath());
-        // Private directory: the socket must not clash with an Avogadro the user has open.
-        Path tmp = Files.createTempDirectory("molboard");
-        tmp.toFile().deleteOnExit();
-        Path conf = Files.createDirectories(dir.resolve("config/OpenChemistry")).resolve("Avogadro.conf");
-        StringBuilder c = new StringBuilder("[General]\ncurrentVersion=2.0.0\nlayerDock=false\nmoleculeDock=false\nsceneDock=false\ntoolDock=false\nviewDock=false\n\n"
-                + "[MainWindow]\nfirstRun=false\nLabel=false\nperspective=true\nsize=@Size(760 600)\n");
-        for (Style s : Style.values()) c.append(s.key).append('=').append(s == style).append('\n');
-        Files.writeString(conf, c);
-        Path qss = dir.resolve("viewer.qss");
-        Files.writeString(qss, QSS);
-        List<String> cmd = new ArrayList<>(List.of(avogadro.toString(), "-stylesheet", qss.toString(), "-qwindowtitle", "MolBoard 3D"));
-        // Windows has no separate folder for the socket, so it gets a name of its own (Avogadro 2.1 and newer).
-        String name = "molboard-" + ProcessHandle.current().pid() + "-" + Long.toString(System.nanoTime(), 36);
-        if (Settings.WINDOWS) cmd.addAll(List.of("--rpc-name", name, "--skip-autosave"));
-        ProcessBuilder pb = new ProcessBuilder(cmd);
-        pb.environment().put("XDG_CONFIG_HOME", dir.resolve("config").toString());
-        pb.environment().put("XDG_DATA_HOME", Files.createDirectories(dir.resolve("data")).toString());
-        pb.environment().put("TMPDIR", tmp.toString());
-        pb.redirectErrorStream(true).redirectOutput(dir.resolve("viewer.log").toFile());
-        process = pb.start();
-        running = style;
-        socket = Settings.WINDOWS ? Path.of("\\\\.\\pipe\\" + name) : tmp.resolve("avogadro");
-        for (int i = 0; i < (Settings.WINDOWS ? 600 : 200); i++) {
-            if (!process.isAlive()) throw new IOException(Settings.WINDOWS ? "Avogadro ended unexpectedly. The 3D view needs version 2.1 or newer and a graphics driver with OpenGL 4."
-                    : "Avogadro ended unexpectedly. Details are in " + dir.resolve("viewer.log"));
-            if (Settings.WINDOWS || Files.exists(socket)) {
-                try {
-                    // The answer comes only once the window is ready.
-                    if (request("internalPing", "").contains("pong")) return;
-                } catch (IOException e) {
-                    // not listening yet
-                }
-            }
-            Thread.sleep(100);
+        white.setSelected(Settings.PREFS.getBoolean("white3d", false));
+        style.addActionListener(e -> {
+            Settings.PREFS.put("style3d", ((Scene3D.Style) style.getSelectedItem()).name());
+            apply();
+        });
+        white.addActionListener(e -> {
+            Settings.PREFS.putBoolean("white3d", white.isSelected());
+            apply();
+        });
+        white.setToolTipText("White background");
+        hydrogens.addActionListener(e -> apply());
+        labels.addActionListener(e -> view.repaint());
+        spin.addActionListener(e -> run());
+        JToolBar b = new JToolBar();
+        b.setFloatable(false);
+        style.setMaximumSize(style.getPreferredSize());
+        for (JComponent c : new JComponent[]{style, hydrogens, labels, white, spin}) {
+            // The keys belong to the picture, not to the last clicked control.
+            c.setFocusable(false);
+            b.add(c);
+            b.add(Box.createHorizontalStrut(6));
         }
-        stop();
-        throw new IOException("Avogadro did not respond");
-    }
-
-    /** One JSON-RPC call; messages are prefixed with their length. */
-    private String request(String method, String params) throws IOException {
-        byte[] d = ("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"" + method + "\",\"params\":{" + params + "}}").getBytes(StandardCharsets.UTF_8);
-        if (Settings.WINDOWS) return overPipe(d);
-        try (SocketChannel ch = SocketChannel.open(StandardProtocolFamily.UNIX)) {
-            ch.connect(UnixDomainSocketAddress.of(socket));
-            ByteBuffer b = ByteBuffer.allocate(d.length + 4).putInt(d.length).put(d).flip();
-            while (b.hasRemaining()) ch.write(b);
-            // Closing the channel ends the read if the program hangs.
-            Thread guard = Thread.ofVirtual().start(() -> {
-                try {
-                    Thread.sleep(20_000);
-                    ch.close();
-                } catch (InterruptedException | IOException e) {
-                    // answered in time
-                }
-            });
-            try {
-                ByteBuffer n = ByteBuffer.allocate(4);
-                fill(ch, n);
-                ByteBuffer r = ByteBuffer.allocate(Math.max(0, Math.min(1 << 20, n.flip().getInt())));
-                fill(ch, r);
-                return new String(r.array(), StandardCharsets.UTF_8);
-            } finally {
-                guard.interrupt();
-            }
-        }
-    }
-
-    /** The same call over a named pipe, which is what Avogadro listens on in Windows. */
-    private String overPipe(byte[] d) throws IOException {
-        RandomAccessFile pipe = null;
-        for (int i = 0; pipe == null; i++)
-            try {
-                pipe = new RandomAccessFile(socket.toString(), "rw");
-            } catch (FileNotFoundException e) {
-                // Right after a call the pipe may still be busy.
-                if (i == 10) throw e;
-                try {
-                    Thread.sleep(50);
-                } catch (InterruptedException x) {
-                    throw new InterruptedIOException();
-                }
-            }
-        Process p = process;
-        // A blocked read cannot be interrupted here, it ends together with the other side.
-        Thread guard = Thread.ofPlatform().daemon().start(() -> {
-            try {
-                Thread.sleep(20_000);
-                p.destroyForcibly();
-            } catch (InterruptedException e) {
-                // answered in time
+        b.add(Box.createHorizontalGlue());
+        b.add(button("Reset", "Back to the first view (Home)", this::reset));
+        b.add(button("Copy", "Copy the picture (Ctrl+C)", this::copy));
+        b.add(button("Save Picture…", "Save as PNG", this::savePicture));
+        b.add(button("Save Structure…", "Save the coordinates as MOL or XYZ (Ctrl+S)", () -> save(this, scene.molecule, name)));
+        status.setBorder(BorderFactory.createEmptyBorder(4, 8, 4, 8));
+        add(b, BorderLayout.NORTH);
+        add(view, BorderLayout.CENTER);
+        add(status, BorderLayout.SOUTH);
+        key("HOME", this::reset);
+        key("ctrl C", this::copy);
+        key("ctrl S", () -> save(this, scene.molecule, name));
+        key("ESCAPE", () -> setVisible(false));
+        key("LEFT", () -> turn(0, -0.12));
+        key("RIGHT", () -> turn(0, 0.12));
+        key("UP", () -> turn(-0.12, 0));
+        key("DOWN", () -> turn(0.12, 0));
+        key("PLUS", () -> zoom(1.15));
+        key("ADD", () -> zoom(1.15));
+        key("EQUALS", () -> zoom(1.15));
+        key("MINUS", () -> zoom(1 / 1.15));
+        key("SUBTRACT", () -> zoom(1 / 1.15));
+        addComponentListener(new ComponentAdapter() {
+            @Override
+            public void componentHidden(ComponentEvent e) {
+                timer.stop();
             }
         });
-        try (RandomAccessFile f = pipe) {
-            f.write(ByteBuffer.allocate(d.length + 4).putInt(d.length).put(d).array());
-            byte[] r = new byte[Math.max(0, Math.min(1 << 20, f.readInt()))];
-            f.readFully(r);
-            return new String(r, StandardCharsets.UTF_8);
-        } finally {
-            guard.interrupt();
+        setSize(820, 680);
+    }
+
+    private static JButton button(String text, String tip, Runnable r) {
+        JButton b = new JButton(text);
+        b.setToolTipText(tip);
+        b.setFocusable(false);
+        b.addActionListener(e -> r.run());
+        return b;
+    }
+
+    private void key(String stroke, Runnable r) {
+        view.getInputMap(JComponent.WHEN_IN_FOCUSED_WINDOW).put(KeyStroke.getKeyStroke(stroke), stroke);
+        view.getActionMap().put(stroke, new AbstractAction() {
+            @Override
+            public void actionPerformed(ActionEvent e) {
+                r.run();
+            }
+        });
+    }
+
+    /** Shows a molecule, in the same window when it is open. */
+    void show(IAtomContainer m, String name, Component near) {
+        scene = new Scene3D(m);
+        this.name = name;
+        setTitle(name + " – MolBoard 3D");
+        picked.clear();
+        apply();
+        if (!isVisible()) {
+            if (!isLocationByPlatform() && getX() == 0 && getY() == 0) setLocationRelativeTo(near);
+            setVisible(true);
         }
+        setState(NORMAL);
+        toFront();
+        run();
     }
 
-    private static void fill(SocketChannel ch, ByteBuffer b) throws IOException {
-        while (b.hasRemaining()) if (ch.read(b) < 0) throw new EOFException("Avogadro closed the connection");
+    Scene3D scene() {
+        return scene;
     }
 
-    static String quote(String s) {
-        StringBuilder b = new StringBuilder("\"");
-        for (char c : s.toCharArray()) {
-            if (c == '"' || c == '\\') b.append('\\').append(c);
-            else if (c < 0x20) b.append(String.format("\\u%04x", (int) c));
-            else b.append(c);
-        }
-        return b.append('"').toString();
+    private void run() {
+        if (spin.isSelected() && isVisible()) timer.start();
+        else timer.stop();
+        view.repaint();
     }
 
-    boolean alive() {
-        return process != null && process.isAlive();
+    private void apply() {
+        if (scene == null) return;
+        scene.style = (Scene3D.Style) style.getSelectedItem();
+        scene.hydrogens = hydrogens.isSelected();
+        scene.background = white.isSelected() ? Color.WHITE : Color.BLACK;
+        picked.removeIf(i -> !scene.visible(i));
+        measure();
+        view.repaint();
     }
 
-    void stop() {
-        if (process == null) return;
-        process.destroy();
+    private void reset() {
+        scene.reset();
+        view.repaint();
+    }
+
+    private void turn(double x, double y) {
+        scene.rotate(x, y, 0);
+        view.repaint();
+    }
+
+    private void zoom(double f) {
+        scene.zoom = Math.max(0.2, Math.min(12, scene.zoom * f));
+        view.repaint();
+    }
+
+    private BufferedImage picture() {
+        double k = Math.max(1, 1600.0 / Math.max(view.getWidth(), view.getHeight()));
+        int w = (int) (view.getWidth() * k), h = (int) (view.getHeight() * k);
+        BufferedImage im = scene.draw(w, h, true);
+        Graphics2D g = im.createGraphics();
+        view.marks(g, w, h, k);
+        g.dispose();
+        view.repaint();
+        return im;
+    }
+
+    private void copy() {
+        BufferedImage im = picture();
+        getToolkit().getSystemClipboard().setContents(new java.awt.datatransfer.Transferable() {
+            @Override
+            public java.awt.datatransfer.DataFlavor[] getTransferDataFlavors() {
+                return new java.awt.datatransfer.DataFlavor[]{java.awt.datatransfer.DataFlavor.imageFlavor};
+            }
+
+            @Override
+            public boolean isDataFlavorSupported(java.awt.datatransfer.DataFlavor f) {
+                return f.equals(java.awt.datatransfer.DataFlavor.imageFlavor);
+            }
+
+            @Override
+            public Object getTransferData(java.awt.datatransfer.DataFlavor f) {
+                return im;
+            }
+        }, null);
+        status.setText("The picture is in the clipboard.");
+    }
+
+    private void savePicture() {
+        JFileChooser c = new JFileChooser(Settings.PREFS.get("dir", System.getProperty("user.home")));
+        c.setSelectedFile(new File(name + "-3d.png"));
+        if (c.showSaveDialog(this) != JFileChooser.APPROVE_OPTION) return;
+        File f = c.getSelectedFile();
+        if (!FileIO.extension(f).equals("png")) f = new File(f.getPath() + ".png");
+        if (f.exists() && JOptionPane.showConfirmDialog(this, f.getName() + " already exists. Replace it?", "MolBoard", JOptionPane.YES_NO_OPTION, JOptionPane.WARNING_MESSAGE) != JOptionPane.YES_OPTION)
+            return;
         try {
-            if (!process.waitFor(3, TimeUnit.SECONDS)) process.destroyForcibly();
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
+            var o = new java.io.ByteArrayOutputStream();
+            javax.imageio.ImageIO.write(picture(), "png", o);
+            FileIO.write(f.toPath(), o.toByteArray());
+        } catch (java.io.IOException e) {
+            Dialogs.error(this, new Exception("Cannot save: " + e.getMessage()));
         }
-        process = null;
+    }
+
+    // ---- measuring -----------------------------------------------------------------------------
+
+    /** Distance of two atoms, angle of three or dihedral angle of four. */
+    static String measure(IAtomContainer m, List<Integer> l) {
+        StringJoiner names = new StringJoiner("–");
+        for (int i : l) names.add(m.getAtom(i).getSymbol() + (i + 1));
+        Point3d[] p = l.stream().map(i -> m.getAtom(i).getPoint3d()).toArray(Point3d[]::new);
+        return switch (p.length) {
+            case 0 -> "";
+            case 1 -> names + " (click more atoms to measure)";
+            case 2 -> String.format(Locale.ROOT, "%s   distance %.3f Å", names, p[0].distance(p[1]));
+            case 3 -> {
+                double a = p[1].distance(p[0]), b = p[1].distance(p[2]), c = p[0].distance(p[2]);
+                yield String.format(Locale.ROOT, "%s   angle %.1f°", names, Math.toDegrees(Math.acos(Math.max(-1, Math.min(1, (a * a + b * b - c * c) / (2 * a * b))))));
+            }
+            default -> String.format(Locale.ROOT, "%s   dihedral angle %.1f°", names, Math.toDegrees(Geometry.dihedral(p[0], p[1], p[2], p[3])));
+        };
+    }
+
+    private void measure() {
+        status.setText(picked.isEmpty() ? HELP : measure(scene.molecule, picked));
+    }
+
+    /** The drawn picture and the mouse. */
+    private final class View extends JComponent {
+        private Point last;
+        private boolean moved;
+        private long took;
+
+        View() {
+            MouseAdapter a = new MouseAdapter() {
+                @Override
+                public void mousePressed(MouseEvent e) {
+                    last = e.getPoint();
+                    moved = false;
+                }
+
+                @Override
+                public void mouseDragged(MouseEvent e) {
+                    if (last == null || !moved && last.distance(e.getPoint()) < 4) return;
+                    moved = true;
+                    double dx = e.getX() - last.x, dy = e.getY() - last.y, s = Math.max(1, Math.min(getWidth(), getHeight()));
+                    if (SwingUtilities.isLeftMouseButton(e) && !e.isControlDown() && !e.isShiftDown()) scene.rotate(dy * 3.6 / s, dx * 3.6 / s, 0);
+                    else if (e.isShiftDown()) scene.rotate(0, 0, -dx * 3.6 / s);
+                    else {
+                        scene.panX += dx / s;
+                        scene.panY += dy / s;
+                    }
+                    last = e.getPoint();
+                    repaint();
+                }
+
+                @Override
+                public void mouseReleased(MouseEvent e) {
+                    boolean click = last != null && !moved && SwingUtilities.isLeftMouseButton(e);
+                    last = null;
+                    moved = false;
+                    if (click) {
+                        int i = scene.pick((double) e.getX() / getWidth(), (double) e.getY() / getHeight());
+                        if (i < 0) picked.clear();
+                        else if (!picked.remove((Integer) i)) {
+                            if (picked.size() == 4) picked.clear();
+                            picked.add(i);
+                        }
+                        measure();
+                    }
+                    repaint();
+                }
+
+                @Override
+                public void mouseWheelMoved(MouseWheelEvent e) {
+                    zoom(Math.pow(1.12, -e.getPreciseWheelRotation()));
+                }
+            };
+            addMouseListener(a);
+            addMouseMotionListener(a);
+            addMouseWheelListener(a);
+        }
+
+        @Override
+        protected void paintComponent(Graphics g0) {
+            if (scene == null) return;
+            Graphics2D g = (Graphics2D) g0.create();
+            double k = Math.max(1, g.getTransform().getScaleX());
+            int w = (int) Math.round(getWidth() * k), h = (int) Math.round(getHeight() * k);
+            // While it moves, smoothness matters more than fine edges.
+            boolean moving = moved || timer.isRunning(), fine = !moving || took < 25_000_000L;
+            long t = System.nanoTime();
+            BufferedImage im = scene.draw(w, h, fine);
+            t = System.nanoTime() - t;
+            took = fine ? t : 4 * t;
+            g.drawImage(im, 0, 0, getWidth(), getHeight(), null);
+            marks(g, getWidth(), getHeight(), 1);
+            g.dispose();
+        }
+
+        /** Labels and the measured atoms over the picture. */
+        void marks(Graphics2D g, int w, int h, double k) {
+            g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+            g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+            Point last = null;
+            g.setStroke(new BasicStroke((float) (2 * k)));
+            for (int i : picked) {
+                double[] p = scene.place(i);
+                if (p == null) continue;
+                double x = p[0] * w, y = p[1] * h, r = Math.max(6 * k, p[2] * w + 2 * k);
+                g.setColor(new Color(0xF2A65A));
+                g.draw(new Ellipse2D.Double(x - r, y - r, 2 * r, 2 * r));
+                Point q = new Point((int) x, (int) y);
+                if (last != null) g.drawLine(last.x, last.y, q.x, q.y);
+                last = q;
+            }
+            if (!labels.isSelected()) return;
+            g.setFont(getFont().deriveFont(Font.BOLD, (float) (12 * k)));
+            FontMetrics f = g.getFontMetrics();
+            for (int i = 0; i < scene.molecule.getAtomCount(); i++) {
+                double[] p = scene.place(i);
+                if (p == null || !scene.uncovered(i)) continue;
+                String s = scene.molecule.getAtom(i).getSymbol() + (i + 1);
+                float x = (float) (p[0] * w - f.stringWidth(s) / 2.0), y = (float) (p[1] * h + f.getAscent() / 2.0 - k);
+                g.setColor(new Color(0, 0, 0, 170));
+                for (int d = 0; d < 4; d++) g.drawString(s, x + (float) k * (d % 2 * 2 - 1), y + (float) k * (d / 2 * 2 - 1));
+                g.setColor(Color.WHITE);
+                g.drawString(s, x, y);
+            }
+        }
     }
 }

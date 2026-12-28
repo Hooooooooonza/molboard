@@ -1,5 +1,6 @@
 package molboard;
 
+import org.openscience.cdk.interfaces.IAtomContainer;
 import com.formdev.flatlaf.FlatLaf;
 
 import javax.swing.*;
@@ -43,12 +44,6 @@ final class MainWindow extends JFrame implements Canvas.Host {
 
     MainWindow() {
         super("MolBoard");
-        try {
-            style3d = Viewer3D.Style.valueOf(Settings.PREFS.get("style3d", "BALLS"));
-        } catch (IllegalArgumentException e) {
-            style3d = Viewer3D.Style.BALLS;
-        }
-        Runtime.getRuntime().addShutdownHook(new Thread(viewer::stop));
         setIconImages(List.of(appIcon(16), appIcon(32), appIcon(64), appIcon(128)));
         setDefaultCloseOperation(DO_NOTHING_ON_CLOSE);
         addWindowListener(new WindowAdapter() {
@@ -868,19 +863,6 @@ final class MainWindow extends JFrame implements Canvas.Host {
         item(t, "Clear Atom Mapping", null, () -> canvas.edit(() -> canvas.targetAtoms().forEach(a -> a.map = 0)));
         t.addSeparator();
         item(t, "3D Structure", "ctrl shift 3", this::show3d);
-        JMenu st = new JMenu("3D Style");
-        ButtonGroup sg = new ButtonGroup();
-        for (Viewer3D.Style x : Viewer3D.Style.values()) {
-            JRadioButtonMenuItem i = new JRadioButtonMenuItem(x.title, x == style3d);
-            i.addActionListener(ev -> run(() -> {
-                style3d = x;
-                Settings.PREFS.put("style3d", x.name());
-                if (viewer.alive()) show3d();
-            }));
-            sg.add(i);
-            st.add(i);
-        }
-        t.add(st);
         item(t, "Export 3D Structure…", null, this::export3d);
         t.addSeparator();
         JMenu g = new JMenu("Generate");
@@ -959,7 +941,7 @@ final class MainWindow extends JFrame implements Canvas.Host {
         JMenu h = menu(b, "Help", 'H');
         item(h, "Mouse and Keyboard", "F1", this::help);
         item(h, "About MolBoard", null, () -> JOptionPane.showMessageDialog(this,
-                "MolBoard 1.0\nA free structure editor.\n\nChemistry by the Chemistry Development Kit (LGPL),\nnames by OPSIN and Orthonym (MIT), look by FlatLaf (Apache 2.0),\n3D view by Avogadro 2 (BSD), if installed.",
+                "MolBoard 1.1\nA free structure editor.\n\nChemistry by the Chemistry Development Kit (LGPL),\nnames by OPSIN and Orthonym (MIT), look by FlatLaf (Apache 2.0),",
                 "About", JOptionPane.PLAIN_MESSAGE, new ImageIcon(appIcon(64))));
         return b;
     }
@@ -1561,39 +1543,29 @@ final class MainWindow extends JFrame implements Canvas.Host {
         });
     }
 
-    /** Calculates the 3D structure in the background and hands it over on the event thread. */
-    private void with3d(boolean needViewer, java.util.function.BiConsumer<String, Path> then) {
+    /** Works out the 3D shape in the background and hands it over on the event thread. */
+    private void with3d(java.util.function.Consumer<IAtomContainer> then) {
+        if (shaping) return;
         if (canvas.page().atoms.isEmpty()) {
             JOptionPane.showMessageDialog(this, "Draw a structure first.");
             return;
         }
-        Path avo = Viewer3D.locate();
-        if (avo == null && needViewer) {
-            String[] o = {"Get Avogadro", "Choose Program…", "Cancel"};
-            int r = JOptionPane.showOptionDialog(this, "The 3D view uses the free program Avogadro 2" + (Settings.WINDOWS ? " (version 2.1 or newer)" : "") + ", which was not found.",
-                    "3D View", JOptionPane.DEFAULT_OPTION, JOptionPane.INFORMATION_MESSAGE, null, o, o[0]);
-            if (r == 0) browse("https://github.com/OpenChemistry/avogadrolibs/releases/latest");
-            if (r != 1) return;
-            JFileChooser c = chooser();
-            if (c.showOpenDialog(this) != JFileChooser.APPROVE_OPTION) return;
-            avo = c.getSelectedFile().toPath();
-            Settings.PREFS.put("avogadro", avo.toString());
-        }
         // Work on a copy: the user may go on drawing meanwhile.
         Page p = canvas.page().hasSelection() && !canvas.page().selectedAtoms().isEmpty() ? canvas.page().copySelected() : canvas.page().copy();
-        Path program = avo;
+        shaping = true;
         hint.setText("Calculating the 3D structure…");
-        new SwingWorker<String, Void>() {
+        new SwingWorker<IAtomContainer, Void>() {
             @Override
-            protected String doInBackground() throws Exception {
-                return Viewer3D.molfile3d(p, p.atoms, program);
+            protected IAtomContainer doInBackground() throws Exception {
+                return Viewer3D.shape(p);
             }
 
             @Override
             protected void done() {
+                shaping = false;
                 hint.setText(hintFor(canvas.tool));
                 try {
-                    then.accept(get(), program);
+                    then.accept(get());
                 } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();
                 } catch (java.util.concurrent.ExecutionException e) {
@@ -1603,40 +1575,27 @@ final class MainWindow extends JFrame implements Canvas.Host {
         }.execute();
     }
 
-    private final Viewer3D viewer = new Viewer3D();
-    private Viewer3D.Style style3d;
+    private boolean shaping;
+    private Viewer3D viewer;
 
-    private void show3d() {
-        with3d(true, (mol, avo) -> {
-            hint.setText("Opening the 3D view…");
-            Thread.ofPlatform().daemon().start(() -> {
-                Exception problem = null;
-                try {
-                    viewer.show(mol, style3d, avo);
-                } catch (Exception e) {
-                    problem = e;
-                }
-                Exception p = problem;
-                SwingUtilities.invokeLater(() -> {
-                    hint.setText(hintFor(canvas.tool));
-                    if (p != null) Dialogs.error(this, p);
-                });
-            });
+    private String plainName() {
+        return canvas.doc().name().replaceFirst("\\.[^.]*$", "");
+    }
+
+    void show3d() {
+        with3d(m -> {
+            if (viewer == null) {
+                viewer = new Viewer3D();
+                viewer.setIconImages(getIconImages());
+            }
+            viewer.show(m, plainName(), this);
         });
     }
 
     private void export3d() {
-        with3d(false, (mol, avo) -> {
-            JFileChooser c = chooser();
-            c.setSelectedFile(new File(canvas.doc().name().replaceFirst("\\.[^.]*$", "") + "-3d.mol"));
-            if (c.showSaveDialog(this) != JFileChooser.APPROVE_OPTION || !confirmOverwrite(c.getSelectedFile())) return;
-            try {
-                FileIO.write(c.getSelectedFile().toPath(), mol.getBytes(java.nio.charset.StandardCharsets.UTF_8));
-            } catch (java.io.IOException e) {
-                Dialogs.error(this, e);
-            }
-        });
+        with3d(m -> Viewer3D.save(this, m, plainName()));
     }
+
 
     private void reorder(boolean front) {
         Page p = canvas.page();

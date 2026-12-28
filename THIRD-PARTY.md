@@ -26,10 +26,4 @@ change its version in `pom.xml` and build MolBoard again.
 
 The downloadable packages also contain a Java runtime (OpenJDK, GPL 2 with the Classpath Exception); its licences are in the `legal` folder of the runtime.
 
-These programs are not included. MolBoard only runs them when they are installed:
-
-| Program | Used for | Licence |
-|---|---|---|
-| [Avogadro 2](https://two.avogadro.cc/) | 3D view | BSD 3-Clause |
-| [Open Babel](https://openbabel.org/) (comes with Avogadro) | 3D geometry | GPL 2 |
-| [Orthonym](https://github.com/Steinbeck-Lab/Orthonym) | names of structures | MIT |
+[Orthonym](https://github.com/Steinbeck-Lab/Orthonym) (MIT), which names structures, is not included. MolBoard downloads it only when the user asks for it.
