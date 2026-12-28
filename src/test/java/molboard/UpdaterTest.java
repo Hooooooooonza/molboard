@@ -35,4 +35,16 @@ class UpdaterTest {
         assertNull(Updater.newest(d, "1.10.0"));
         assertNull(Updater.newest(d.resolve("none"), "1.0"));
     }
+
+    @Test
+    void damagedFilesAreNotStarted(@TempDir Path d) throws Exception {
+        Path junk = Files.writeString(d.resolve("molboard-9.0.0.jar"), "junk"), good = d.resolve("molboard-8.0.0.jar");
+        assertFalse(Updater.readable(junk));
+        var m = new java.util.jar.Manifest();
+        m.getMainAttributes().putValue("Manifest-Version", "1.0");
+        try (var o = new java.util.jar.JarOutputStream(Files.newOutputStream(good), m)) {
+            o.putNextEntry(new java.util.zip.ZipEntry("molboard/Main.class"));
+        }
+        assertTrue(Updater.readable(good));
+    }
 }

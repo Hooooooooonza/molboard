@@ -46,6 +46,9 @@ jobs:
           grep 'Skipped: 0' target/surefire-reports/molboard.NamerTest.txt
       - name: Make the package with its own Java
         run: ./package.sh
+      - name: Update the package to a made-up version
+        timeout-minutes: 8
+        run: ${{ runner.os == 'Linux' && 'xvfb-run -a -s "-screen 0 1400x900x24"' || '' }} ./test-update.sh
       - name: Compress it (Windows)
         if: runner.os == 'Windows'
         shell: pwsh

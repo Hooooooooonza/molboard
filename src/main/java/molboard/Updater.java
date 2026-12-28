@@ -123,6 +123,11 @@ final class Updater {
         Path jar = newest(dir(), VERSION);
         if (jar == null) return false;
         try {
+            // Java for Windows would show an error window and wait.
+            if (!readable(jar)) {
+                Files.move(jar, Path.of(jar + ".bad"), StandardCopyOption.REPLACE_EXISTING);
+                return false;
+            }
             Path mark = Files.createTempFile(dir(), "start", ".wait");
             try {
                 List<String> cmd = command(jar);
@@ -130,7 +135,7 @@ final class Updater {
                 cmd.addAll(List.of(args));
                 Process p = new ProcessBuilder(cmd).inheritIO().start();
                 // The new version deletes the mark as soon as its window is open.
-                for (int i = 0; i < 600; i++) {
+                for (int i = 0; i < 6000; i++) {
                     if (!Files.exists(mark)) return true;
                     if (p.waitFor(100, TimeUnit.MILLISECONDS)) {
                         if (!Files.exists(mark)) return true;
@@ -146,6 +151,15 @@ final class Updater {
             return false;
         } catch (InterruptedException e) {
             return true;
+        }
+    }
+
+    /** Whether the file is a complete program. */
+    static boolean readable(Path jar) {
+        try (java.util.jar.JarFile f = new java.util.jar.JarFile(jar.toFile())) {
+            return f.getManifest() != null && f.getEntry("molboard/Main.class") != null;
+        } catch (IOException e) {
+            return false;
         }
     }
 
