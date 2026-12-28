@@ -422,6 +422,9 @@ final class Painter {
         g.fill(h);
     }
 
+    /** Space between the text and the sides of a callout, relative to the font size. */
+    static final double CALLOUT_PAD = 0.4;
+
     /** Sizes the frame of a text or table to its contents. */
     static void fitText(Fig f) {
         var p = f.pts.get(0);
@@ -433,14 +436,8 @@ final class Painter {
             return;
         }
         if (f.kind != Fig.Kind.TEXT) return;
-        double w = f.fontSize * 0.5;
-        String[] lines = f.text.split("\n", -1);
-        for (String s : lines) w = Math.max(w, width(f, s));
-        f.pts.get(1).setLocation(p.x + w, p.y + lines.length * f.fontSize * f.spacing);
-    }
-
-    private static double width(Fig f, String s) {
-        return Text.width(s, f.fontSize, f.family, style(f), f.formula);
+        var l = Rich.layout(f, 0);
+        f.pts.get(1).setLocation(p.x + (f.wrap > 0 ? f.wrap : Math.max(l.width, f.fontSize * 0.5)), p.y + l.height);
     }
 
     static String[][] cells(Fig f) {
@@ -535,11 +532,7 @@ final class Painter {
                 fill(g, f, box);
                 g.setColor(line);
                 if (f.framed) g.draw(box);
-                double y = r.y + f.fontSize * 0.95;
-                for (String s : f.text.split("\n", -1)) {
-                    textLine(g, f, s, r.x, r.width, y, style(f));
-                    y += f.fontSize * f.spacing;
-                }
+                Rich.layout(f, r.width).paint(g, r.x, r.y, c -> fade(c != null ? c : ink, f.opacity));
             }
             case TABLE -> {
                 fill(g, f, r);
@@ -572,11 +565,10 @@ final class Painter {
                 g.setColor(line);
                 g.draw(s);
                 g.rotate(f.angle, r.getCenterX(), r.getCenterY());
-                String[] lines = f.text.split("\n", -1);
-                double y = r.getCenterY() - lines.length * f.fontSize * f.spacing / 2 + f.fontSize * 0.95, pad = f.fontSize * 0.4;
-                if (!f.text.isEmpty()) for (String t : lines) {
-                    textLine(g, f, t, r.x + pad, r.width - 2 * pad, y, style(f));
-                    y += f.fontSize * f.spacing;
+                if (!f.text.isEmpty()) {
+                    double pad = f.fontSize * CALLOUT_PAD;
+                    var l = Rich.layout(f, Math.max(f.fontSize, r.width - 2 * pad));
+                    l.paint(g, r.x + pad, r.getCenterY() - l.height / 2, c -> fade(c != null ? c : ink, f.opacity));
                 }
             }
             case DELOC -> {

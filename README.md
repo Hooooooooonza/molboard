@@ -11,6 +11,7 @@ A free editor of chemical structures for Windows and Linux, written in Java. The
 - Structures with templates, ring fusion, stereochemistry, R groups, metal complexes, charges, lone pairs (dots or lines) and abbreviations
 - Pasting that hangs on the cursor and joins the molecule it is put on
 - Reaction arrows, orbitals, tables, pictures, text and shapes on several pages
+- Text editor right on the page: fonts, sizes, colours and indices for any part of the text; H2O, SO4^2- or 13C NMR get their indices while typing
 - Styles for every atom, bond and object, including two for articles
 - Formula, masses, names, InChI, SMILES, R/S and E/Z, tautomers, stereoisomers, structure check
 - Reaction calculator: balances the equation and works out amounts
@@ -26,6 +27,10 @@ Packages on the **Releases** page have their own Java, so nothing else is needed
 
 - **Windows** – unpack `MolBoard-windows-x64.zip` and start `MolBoard.exe`. The program is not signed, so SmartScreen may warn the first time (More info → Run anyway).
 - **Linux** – unpack `MolBoard-linux-x64.tar.gz` and start `MolBoard/bin/MolBoard`.
+
+### Updates
+
+MolBoard looks for a new release when it starts, downloads it in the background and uses it from the next start on (or at once with the button in the menu bar). Only the public release page on GitHub is contacted. Turn it off in Help → Update Automatically. Version 1.1.0 and older cannot do this yet and have to be replaced by hand once.
 
 ### Names of structures
 

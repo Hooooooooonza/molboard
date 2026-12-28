@@ -15,6 +15,10 @@ final class Settings {
     static boolean fixedBonds = PREFS.getBoolean("fixedBonds", true);
     static boolean grid = PREFS.getBoolean("grid", false);
     static boolean snap = PREFS.getBoolean("snap", false);
+    /** Indices of formulas are set while typing a text. */
+    static boolean smartText = PREFS.getBoolean("smartText", true);
+    /** New versions are downloaded when the program starts. */
+    static boolean updates = PREFS.getBoolean("updates", true);
     static boolean dark = PREFS.getBoolean("dark", false);
     static boolean darkPage = PREFS.getBoolean("darkPage", false);
     /** Own colours of elements, over the standard ones. */
@@ -44,6 +48,8 @@ final class Settings {
         PREFS.put("elementColors", b.toString().trim());
         PREFS.putBoolean("grid", grid);
         PREFS.putBoolean("snap", snap);
+        PREFS.putBoolean("smartText", smartText);
+        PREFS.putBoolean("updates", updates);
         PREFS.putBoolean("dark", dark);
         PREFS.putBoolean("darkPage", darkPage);
     }

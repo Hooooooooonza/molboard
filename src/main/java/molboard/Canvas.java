@@ -38,6 +38,9 @@ final class Canvas extends JComponent {
             Look.setBase(l);
         }
 
+        /** A text is being edited and its look at the caret may have changed; null when the editing ended. */
+        default void textEditing(TextEditor e) { }
+
         /** Short message for the user. */
         default void tell(String s) { }
     }
@@ -93,7 +96,7 @@ final class Canvas extends JComponent {
     private Fig building;
     private boolean erased;
 
-    private JTextArea editor;
+    private TextEditor editor;
     private Fig editing;
 
     Canvas(Doc doc, Host host) {
@@ -426,7 +429,10 @@ final class Canvas extends JComponent {
                 handle = handleAt(px, py);
                 if (clicks == 2 && handle < 0) {
                     down = false;
-                    if (hitFig != null && (hitFig.kind == Fig.Kind.TEXT || hitFig.kind == Fig.Kind.CALLOUT)) startText(hitFig);
+                    if (hitFig != null && (hitFig.kind == Fig.Kind.TEXT || hitFig.kind == Fig.Kind.CALLOUT)) {
+                        startText(hitFig);
+                        caretAt(px, py);
+                    }
                     else if (hitFig != null && hitFig.kind == Fig.Kind.TABLE) host.editTable(hitFig);
                     else if (hitAtom != null || hitBond != null || hitFig != null) host.showProperties();
                 }
@@ -550,6 +556,8 @@ final class Canvas extends JComponent {
             for (int k = 0; k < f.pts.size(); k++) f.pts.get(k).setLocation(o.pts.get(k));
             f.angle = o.angle;
             f.fontSize = o.fontSize;
+            f.spans = o.spans;
+            f.wrap = o.wrap;
         }
     }
 
@@ -564,6 +572,15 @@ final class Canvas extends JComponent {
             sy = Math.max(0.1, sy);
             // Corners keep the proportions.
             if (h[0] != 0.5 && h[1] != 0.5) sx = sy = Math.max(sx, sy);
+            Fig box = lines(h);
+            if (box != null) {
+                // The side of a text sets the width at which its lines are broken.
+                double right = box.frame().getMaxX();
+                box.wrap = Math.max(box.fontSize * 2, w * sx);
+                Painter.fitText(box);
+                if (h[0] == 0) box.transform(AffineTransform.getTranslateInstance(right - box.frame().getMaxX(), 0));
+                return;
+            }
             AffineTransform s = new AffineTransform();
             double ax = origBounds.getX() + origBounds.getWidth() * (1 - h[0]), ay = origBounds.getY() + origBounds.getHeight() * (1 - h[1]);
             s.translate(ax, ay);
@@ -590,6 +607,13 @@ final class Canvas extends JComponent {
             double k = (shift ? 0.25 : 1) * 0.06;
             Ops.rotate3d(page().selectedAtoms(), dx * k, dy * k);
         }
+    }
+
+    /** The text whose left or right side is being dragged, when nothing else is selected. */
+    private Fig lines(double[] h) {
+        if (h[1] != 0.5 || page().atoms.stream().anyMatch(a -> a.sel)) return null;
+        List<Fig> l = page().figs.stream().filter(f -> f.sel).toList();
+        return l.size() == 1 && l.get(0).kind == Fig.Kind.TEXT && l.get(0).angle == 0 ? l.get(0) : null;
     }
 
     /** Marks the object under the cursor; in Draw mode a molecule is one object. */
@@ -667,10 +691,18 @@ final class Canvas extends JComponent {
             }
             case MAP -> mapAtoms(drag);
             case TEXT -> {
-                if (hitFig != null && hitFig.kind == Fig.Kind.TEXT) startText(hitFig);
-                else {
+                if (hitFig != null && !drag && (hitFig.kind == Fig.Kind.TEXT || hitFig.kind == Fig.Kind.CALLOUT)) {
+                    startText(hitFig);
+                    caretAt(px, py);
+                } else {
                     Fig f = new Fig(Fig.Kind.TEXT, px, py - 2.5, px, py);
                     f.copyStyle(Fig.base, f.styleNames());
+                    // Dragging outlines a box in which the lines are broken.
+                    if (drag && Math.abs(mx - px) > f.fontSize * 2) {
+                        f.wrap = Math.abs(mx - px);
+                        f.pts.get(0).setLocation(Math.min(px, mx), Math.min(py, my));
+                        Painter.fitText(f);
+                    }
                     startText(f);
                 }
             }
@@ -1083,49 +1115,80 @@ final class Canvas extends JComponent {
 
     private void startText(Fig f) {
         editing = f;
-        editor = new JTextArea(f.text);
-        editor.setFont(new Font(f.family, Painter.style(f), 1).deriveFont((float) (f.fontSize * zoom)));
-        editor.setBorder(BorderFactory.createLineBorder(Painter.ACCENT));
-        var p = f.kind == Fig.Kind.CALLOUT ? new Point2D.Double(f.frame().x, f.frame().y) : f.pts.get(0);
-        Runnable fit = () -> {
-            Dimension d = editor.getPreferredSize();
-            if (f.kind == Fig.Kind.CALLOUT) d.width = Math.max(d.width, (int) (f.frame().width * zoom));
-            editor.setBounds((int) ((p.x + PAD) * zoom) - 1, (int) ((p.y + PAD) * zoom) - 1, Math.max(d.width + 12, 80), d.height);
+        if (!page().figs.contains(f)) Painter.fitText(f);
+        editor = new TextEditor(f, zoom, ink());
+        TextEditor e = editor;
+        e.resized = () -> {
+            if (editor != e) return;
+            double x = (e.left() + PAD) * zoom, y = (e.top() + PAD) * zoom;
+            int x0 = (int) Math.floor(x), y0 = (int) Math.floor(y), m = TextEditor.EDGE;
+            e.offX = x - x0;
+            e.offY = y - y0;
+            e.setBounds(x0 - m, y0 - m, (int) Math.max(24, Math.ceil(e.breadth() * zoom) + 6) + 2 * m, (int) Math.ceil(e.text().height * zoom) + 2 + 2 * m);
+            repaint();
         };
-        editor.getDocument().addDocumentListener(new Simple.OnChange(fit));
-        editor.addKeyListener(new KeyAdapter() {
-            @Override
-            public void keyPressed(KeyEvent e) {
-                if (e.getKeyCode() == KeyEvent.VK_ESCAPE) {
-                    finishText();
-                    setTool(Tool.SELECT);
-                }
-            }
-        });
-        add(editor);
-        fit.run();
-        editor.requestFocusInWindow();
+        e.changed = () -> host.textEditing(e);
+        e.finish = () -> {
+            finishText();
+            setTool(Tool.SELECT);
+        };
+        add(e);
+        e.resized.run();
+        e.setCaretPosition(e.getDocument().getLength());
+        e.requestFocusInWindow();
+        host.textEditing(e);
         repaint();
     }
 
-    /** Text being typed right now, for tests. */
-    JTextArea textEditor() {
+    /** Opens the text of a figure for editing on the page. */
+    void editText(Fig f) {
+        finishText();
+        if (!page().figs.contains(f)) return;
+        startText(f);
+        editor.selectAll();
+        SwingUtilities.invokeLater(() -> {
+            if (editor == null) return;
+            Window w = SwingUtilities.getWindowAncestor(this);
+            if (w != null) w.toFront();
+            editor.requestFocusInWindow();
+        });
+    }
+
+    /** Puts the caret of a just opened text where the user clicked. */
+    private void caretAt(double x, double y) {
+        Fig f = editing;
+        Rectangle2D.Double r = f.frame();
+        Point2D p = AffineTransform.getRotateInstance(-f.angle, r.getCenterX(), r.getCenterY()).transform(new Point2D.Double(x, y), null);
+        editor.setCaretPosition(editor.text().index(p.getX() - editor.left(), p.getY() - editor.top()));
+    }
+
+    /** Text being typed right now, or null. */
+    TextEditor textEditor() {
         return editor;
     }
 
     void finishText() {
         if (editor == null) return;
-        String s = editor.getText();
-        Fig f = editing;
-        remove(editor);
+        TextEditor e = editor;
+        Fig f = editing, d = e.result();
+        remove(e);
         editor = null;
         editing = null;
-        boolean exists = page().figs.contains(f);
-        if (!s.equals(f.text) || !exists && !s.isBlank()) {
+        host.textEditing(null);
+        boolean exists = page().figs.contains(f), blank = d.text.isBlank();
+        if (exists ? !e.unchanged() || d.align != f.align || d.spacing != f.spacing : !blank) {
             doc.checkpoint();
-            f.text = s;
+            f.text = d.text;
+            f.spans = d.spans;
+            f.formula = d.formula;
+            f.align = d.align;
+            f.spacing = d.spacing;
+            for (String n : List.of("family", "fontSize", "bold", "italic", "underline", "strike")) f.set(n, d.get(n));
+            // The colour of a callout is also that of its outline, so letters of another colour are kept apart.
+            if (f.kind == Fig.Kind.TEXT) f.stroke = d.stroke;
+            else if (!Objects.equals(d.stroke, f.stroke)) f.spans = Rich.of(d).spans();
             Painter.fitText(f);
-            if (s.isBlank() && f.kind == Fig.Kind.TEXT) page().figs.remove(f);
+            if (blank && f.kind == Fig.Kind.TEXT) page().figs.remove(f);
             else if (!exists) page().figs.add(f);
             changed();
         }
@@ -1141,9 +1204,7 @@ final class Canvas extends JComponent {
             f.copyStyle(Fig.base, f.styleNames());
             startText(f);
         }
-        int at = editor.getSelectionStart();
         editor.replaceSelection(s);
-        editor.setCaretPosition(at + s.length());
         editor.requestFocusInWindow();
     }
 
@@ -1227,7 +1288,7 @@ final class Canvas extends JComponent {
     protected void paintComponent(Graphics g0) {
         Graphics2D g = (Graphics2D) g0.create();
         boolean dark = Settings.dark && Settings.darkPage;
-        Color paper = dark ? new Color(0x1F2226) : Color.WHITE, ink = dark ? new Color(0xE8EAED) : Color.BLACK;
+        Color paper = dark ? new Color(0x1F2226) : Color.WHITE, ink = ink();
         g.setColor(Settings.dark ? new Color(0x2B2E33) : new Color(0xCFD6DB));
         g.fillRect(0, 0, getWidth(), getHeight());
         g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
@@ -1258,14 +1319,20 @@ final class Canvas extends JComponent {
             if (descriptors == null && !down) descriptors = Chem.descriptors(page());
             t.descriptors = descriptors;
         }
-        Fig hidden = editing;
-        if (hidden != null && page().figs.contains(hidden)) {
+        if (editor != null) {
+            // The editor draws the letters, the page everything around them.
             Page p = page().copy();
-            p.figs.remove(page().figs.indexOf(hidden));
+            int at = page().figs.indexOf(editing);
+            if (at >= 0) p.figs.set(at, editor.shell());
+            else p.figs.add(editor.shell());
             t.paint(g, p);
         } else t.paint(g, page());
         paintOverlay(g, hair, faint);
         g.dispose();
+    }
+
+    private static Color ink() {
+        return Settings.dark && Settings.darkPage ? new Color(0xE8EAED) : Color.BLACK;
     }
 
     private static BasicStroke dash(float w) {
@@ -1284,7 +1351,7 @@ final class Canvas extends JComponent {
             Graphics2D q = (Graphics2D) g.create();
             q.setComposite(AlphaComposite.getInstance(AlphaComposite.SRC_OVER, 0.45f));
             Painter grey = new Painter();
-            grey.ink = Settings.dark && Settings.darkPage ? new Color(0xE8EAED) : Color.BLACK;
+            grey.ink = ink();
             grey.paper = new Color(0, 0, 0, 0);
             grey.aromaticCircles = doc.aromatic;
             grey.paint(q, at.page);
@@ -1325,6 +1392,9 @@ final class Canvas extends JComponent {
                 g.fill(Text.at(String.valueOf(pts.size() + (hitAtom == null ? 1 : 0)), mx + 3, my - 2, 3.5, Font.BOLD, false));
             } else if (tool == Tool.MAP && hitAtom != null) {
                 g.draw(new Line2D.Double(hitAtom.x, hitAtom.y, mx, my));
+            } else if (tool == Tool.TEXT) {
+                g.setStroke(dash(hair * 1.5f));
+                g.draw(new Rectangle2D.Double(Math.min(px, mx), Math.min(py, my), Math.abs(mx - px), Math.max(Fig.base.fontSize * Fig.base.spacing, Math.abs(my - py))));
             } else if (tool == Tool.ARROW || tool.ordinal() >= Tool.LINE.ordinal() || tool == Tool.BRACKETS) {
                 Fig f = shape(true);
                 if (f != null) {
@@ -1353,7 +1423,7 @@ final class Canvas extends JComponent {
                 }
         }
         Rectangle2D f = selectionFrame();
-        if (f != null && band == null) {
+        if (f != null && band == null && editor == null) {
             g.setStroke(dash(hair));
             g.draw(f);
             double r = 3.5 / zoom;

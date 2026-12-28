@@ -127,7 +127,21 @@ final class FileIO {
                 if (f.framed) n.setAttribute("framed", "true");
                 if (!f.header) n.setAttribute("noheader", "true");
                 if (f.on != null) n.setAttribute("on", ids(f.on, id));
+                set(n, "wrap", f.wrap, 0);
                 if (!f.text.isEmpty()) child(n, "text").setTextContent(f.text);
+                for (Rich.Span q : f.spans) {
+                    Element m = child(n, "span");
+                    Rich.Mark k = q.mark();
+                    m.setAttribute("length", String.valueOf(q.length()));
+                    m.setAttribute("family", k.family());
+                    m.setAttribute("font", String.valueOf(k.size()));
+                    set(m, "script", k.script(), 0);
+                    set(m, "stroke", k.color());
+                    if (k.bold()) m.setAttribute("bold", "true");
+                    if (k.italic()) m.setAttribute("italic", "true");
+                    if (k.underline()) m.setAttribute("underline", "true");
+                    if (k.strike()) m.setAttribute("strike", "true");
+                }
                 if (f.image != null) child(n, "image").setTextContent(Base64.getEncoder().encodeToString(f.image));
             }
         }
@@ -254,7 +268,13 @@ final class FileIO {
                 g.framed = n.hasAttribute("framed");
                 g.header = !n.hasAttribute("noheader");
                 if (n.hasAttribute("on")) g.on = atoms(p, n.getAttribute("on"));
+                g.wrap = dbl(n, "wrap", 0);
                 for (Element t : children(n, "text")) g.text = t.getTextContent();
+                List<Rich.Span> spans = new ArrayList<>();
+                for (Element t : children(n, "span"))
+                    spans.add(new Rich.Span(integer(t, "length", 0), new Rich.Mark(t.getAttribute("family"), dbl(t, "font", g.fontSize), t.hasAttribute("bold"),
+                            t.hasAttribute("italic"), t.hasAttribute("underline"), t.hasAttribute("strike"), color(t, "stroke"), integer(t, "script", 0))));
+                if (spans.stream().allMatch(q -> q.length() > 0 && q.mark().size() > 0)) g.spans = List.copyOf(spans);
                 for (Element t : children(n, "image")) g.image = Base64.getDecoder().decode(t.getTextContent());
                 p.figs.add(g);
             }

@@ -69,7 +69,12 @@ final class Clip implements Transferable {
                 if (s.isBlank()) return null;
                 Page p = new Page();
                 Fig f = new Fig(Fig.Kind.TEXT, 0, 0, 1, 1);
-                f.text = s.strip();
+                f.copyStyle(Fig.base, f.styleNames());
+                Rich r = TextClip.read(t, Rich.Mark.of(f), false);
+                int a = 0, b = r.text.length();
+                while (a < b && Character.isWhitespace(r.text.charAt(a))) a++;
+                while (b > a && Character.isWhitespace(r.text.charAt(b - 1))) b--;
+                r.part(a, b).into(f);
                 Painter.fitText(f);
                 p.figs.add(f);
                 return p;

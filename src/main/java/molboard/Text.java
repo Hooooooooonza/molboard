@@ -14,8 +14,46 @@ final class Text {
     private static final FontRenderContext FRC = new FontRenderContext(null, true, true);
     /** Height of capitals relative to the font size. */
     static final double CAP = 0.72;
+    /** Size of an index and the shifts of its baseline, relative to the font size. */
+    static final double SCRIPT = 0.68, LOWER = 0.2, UPPER = -0.36;
 
     record Line(Shape shape, double width) {}
+
+    /** Plain letters, em size 1; character i reaches from at[i] to at[i + 1]. */
+    record Raw(Shape shape, double[] at) {}
+
+    private static final Map<Key, Raw> RAW = new LinkedHashMap<>(256, 0.75f, true) {
+        @Override
+        protected boolean removeEldestEntry(Map.Entry<Key, Raw> e) {
+            return size() > 6000;
+        }
+    };
+
+    /** Outlines of a run without any markup. Characters the font does not have are taken from the default one. */
+    static synchronized Raw raw(String s, String family, int style) {
+        Key key = new Key(s, family, style, false);
+        Raw r = RAW.get(key);
+        if (r != null) return r;
+        Path2D.Double out = new Path2D.Double();
+        double[] at = new double[s.length() + 1];
+        Font own = new Font(family, style, EM);
+        for (int i = 0, j; i < s.length(); i = j) {
+            boolean ok = own.canDisplay(s.codePointAt(i));
+            j = i + Character.charCount(s.codePointAt(i));
+            while (j < s.length() && own.canDisplay(s.codePointAt(j)) == ok) j += Character.charCount(s.codePointAt(j));
+            var gv = (ok ? own : new Font(Font.SANS_SERIF, style, EM)).createGlyphVector(FRC, s.substring(i, j));
+            AffineTransform t = AffineTransform.getTranslateInstance(at[i], 0);
+            t.scale(1.0 / EM, 1.0 / EM);
+            out.append(t.createTransformedShape(gv.getOutline()), false);
+            int n = gv.getNumGlyphs();
+            double w = gv.getGlyphPosition(n).getX() / EM;
+            for (int k = i + 1; k <= j; k++)
+                at[k] = at[i] + (n == j - i ? gv.getGlyphPosition(k - i).getX() / EM : w * (k - i) / (j - i));
+        }
+        r = new Raw(out, at);
+        RAW.put(key, r);
+        return r;
+    }
 
     private record Key(String s, String family, int style, boolean formula) {}
 
@@ -37,7 +75,6 @@ final class Text {
     private static Line build(String s, String family, int style, boolean formula) {
         Path2D.Double out = new Path2D.Double();
         double x = 0;
-        Font f = new Font(family, style, EM);
         int i = 0;
         while (i < s.length()) {
             char c = s.charAt(i);
@@ -62,18 +99,18 @@ final class Text {
                 i = j;
             }
             if (run.isEmpty()) continue;
-            double k = shift == 0 ? 1.0 : 0.68;
-            var gv = f.createGlyphVector(FRC, run);
+            double k = shift == 0 ? 1.0 : SCRIPT;
+            Raw r = raw(run, family, style);
             AffineTransform t = new AffineTransform();
-            t.translate(x, shift == 0 ? 0 : shift > 0 ? 0.2 : -0.36);
-            t.scale(k / EM, k / EM);
-            out.append(t.createTransformedShape(gv.getOutline()), false);
-            x += gv.getLogicalBounds().getWidth() * k / EM;
+            t.translate(x, shift == 0 ? 0 : shift > 0 ? LOWER : UPPER);
+            t.scale(k, k);
+            out.append(t.createTransformedShape(r.shape), false);
+            x += r.at[run.length()] * k;
         }
         return new Line(out, x);
     }
 
-    private static boolean subscriptAfter(String s, int i) {
+    static boolean subscriptAfter(String s, int i) {
         while (i > 0 && Character.isDigit(s.charAt(i))) i--;
         char p = s.charAt(i);
         return Character.isLetter(p) || p == ')' || p == ']';

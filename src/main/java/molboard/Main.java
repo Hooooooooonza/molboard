@@ -12,6 +12,7 @@ public final class Main {
             Namer.install(System.out::println);
             return;
         }
+        if (Updater.handOver(args)) System.exit(0);
         java.awt.KeyboardFocusManager.getCurrentKeyboardFocusManager().addKeyEventDispatcher(Dialogs::buttonKeys);
         // Gives the window a proper name in the task bar.
         try {
@@ -26,9 +27,11 @@ public final class Main {
             theme();
             MainWindow w = new MainWindow();
             w.setVisible(true);
+            Updater.started();
             w.canvas.requestFocusInWindow();
             for (String a : args) w.open(new File(a).getAbsoluteFile());
             w.recover();
+            if (Settings.updates) w.checkUpdates(false);
         });
     }
 

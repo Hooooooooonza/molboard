@@ -482,6 +482,28 @@ class CanvasTest {
     }
 
     @Test
+    void textBoxIsDrawnAndWidenedByItsSide() {
+        c.setTool(Tool.TEXT);
+        drag(30, 40, 60, 48);
+        c.textEditor().setText("this text is long enough to be broken");
+        c.finishText();
+        c.setTool(Tool.SELECT);
+        Fig f = c.page().figs.get(0);
+        assertEquals(30, f.frame().width, 0.5);
+        int rows = Rich.layout(f, 0).rows.size();
+        assertTrue(rows > 1);
+        var r = f.frame();
+        click(r.getCenterX(), r.y + 2);
+        double y = r.getCenterY();
+        drag(r.getMaxX() + 2.5, y, r.getMaxX() + 42.5, y);
+        f = c.page().figs.get(0);
+        assertTrue(f.frame().width > 60);
+        assertEquals(4.2, f.fontSize, 1e-9);
+        assertTrue(Rich.layout(f, 0).rows.size() < rows);
+        assertEquals(30, f.frame().x, 0.5);
+    }
+
+    @Test
     void symbolsGoIntoTheText() {
         c.insertSymbol("Δ");
         c.insertSymbol("H");

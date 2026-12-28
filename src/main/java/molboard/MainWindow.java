@@ -41,6 +41,10 @@ final class MainWindow extends JFrame implements Canvas.Host {
 
     private static final String[] ELEMENTS = {"C", "H", "N", "O", "F", "Na", "Si", "P", "S", "Cl", "K", "Br", "I", "Mg", "Fe"};
     private static final double SCREEN = 96 / 25.4;
+    private static final int[] PALETTE = {0x000000, 0x4D4D4D, 0x808080, 0xB3B3B3, 0xFFFFFF, 0xC0392B, 0xE74C3C, 0xE67E22, 0xF1C40F, 0x9ACD32, 0x27AE60, 0x145A32,
+            0x16A085, 0x48C9B0, 0x5DADE2, 0x2471A3, 0x1B2A80, 0x6C3483, 0xAF7AC5, 0xE84393, 0xF5B7B1, 0x7B4B2A, 0xD2B48C};
+    private final TextBar textBar = new TextBar(PALETTE, this::showSymbols, () -> run(() -> canvas.setTool(Tool.SELECT)));
+    private final JPopupMenu symbols = new JPopupMenu();
 
     MainWindow() {
         super("MolBoard");
@@ -61,6 +65,7 @@ final class MainWindow extends JFrame implements Canvas.Host {
         buildReferences();
         second.add(structure, "structure");
         second.add(editing, "draw");
+        second.add(textBar, "text");
         left.add(atoms, "structure");
         left.add(drawing, "draw");
         setJMenuBar(menu());
@@ -628,19 +633,18 @@ final class MainWindow extends JFrame implements Canvas.Host {
         action(drawing, "image", "Insert picture", this::insertImage);
         action(drawing, "shapes", "Orbitals, projections and diagrams", this::insertShape);
         JButton sym = style(new JButton(Icons.text("Ω")), "Insert a symbol into text");
-        JPopupMenu sm = new JPopupMenu();
         JPanel grid = new JPanel(new GridLayout(0, 10, 1, 1));
         for (String x : "° · • × ± ∓ − ≈ ≠ ≤ ≥ ∞ ∝ √ ∑ ∫ ∂ ∆ ∇ ‰ α β γ δ ε ζ η θ κ λ μ ν ξ π ρ σ τ φ χ ψ ω Γ Δ Θ Λ Π Σ Φ Ψ Ω → ← ↑ ↓ ⇌ ⇒ ↔ ⟶ ‡ † ′ ″ Å ℃ ½ ¼ ¾ – — … § ★".split(" ")) {
             if (new Font(Font.SANS_SERIF, Font.PLAIN, 12).canDisplayUpTo(x) >= 0) continue;
             JButton k = style(new JButton(x), null);
             k.addActionListener(e -> {
-                sm.setVisible(false);
+                symbols.setVisible(false);
                 canvas.insertSymbol(x);
             });
             grid.add(k);
         }
-        sm.add(grid);
-        sym.addActionListener(e -> sm.show(sym, sym.getWidth(), 0));
+        symbols.add(grid);
+        sym.addActionListener(e -> symbols.show(sym, sym.getWidth(), 0));
         drawing.add(sym);
     }
 
@@ -662,6 +666,10 @@ final class MainWindow extends JFrame implements Canvas.Host {
         structureOnly.add(references);
     }
 
+    private void showSymbols() {
+        symbols.show(textBar.symbol, 0, textBar.symbol.getHeight());
+    }
+
     private void ring(String icon, String tip, int n, boolean aromatic) {
         action(references, icon, tip + " – click an atom to attach, a bond to fuse", () -> canvas.setTemplate(Template.ring(n, aromatic)));
     }
@@ -670,14 +678,14 @@ final class MainWindow extends JFrame implements Canvas.Host {
         JPanel p = new JPanel();
         p.setLayout(new BoxLayout(p, BoxLayout.X_AXIS));
         p.setBorder(BorderFactory.createEmptyBorder(3, 6, 1, 6));
-        int[] rgb = {0x000000, 0x4D4D4D, 0x808080, 0xB3B3B3, 0xFFFFFF, 0xC0392B, 0xE74C3C, 0xE67E22, 0xF1C40F, 0x9ACD32, 0x27AE60, 0x145A32,
-            0x16A085, 0x48C9B0, 0x5DADE2, 0x2471A3, 0x1B2A80, 0x6C3483, 0xAF7AC5, 0xE84393, 0xF5B7B1, 0x7B4B2A, 0xD2B48C};
         p.add(swatch(null));
-        for (int c : rgb) p.add(swatch(new Color(c)));
+        for (int c : PALETTE) p.add(swatch(new Color(c)));
         JButton more = style(new JButton("More…"), "Any colour");
         more.addActionListener(e -> {
             Color c = JColorChooser.showDialog(this, "Colour of the selection", Color.BLACK);
-            if (c != null) run(() -> paintSelection(c, false));
+            TextEditor t = canvas.textEditor();
+            if (c != null && t != null) t.format(m -> m.color(c));
+            else if (c != null) run(() -> paintSelection(c, false));
         });
         p.add(Box.createHorizontalStrut(6));
         p.add(more);
@@ -707,7 +715,11 @@ final class MainWindow extends JFrame implements Canvas.Host {
         s.addMouseListener(new MouseAdapter() {
             @Override
             public void mousePressed(MouseEvent e) {
-                run(() -> paintSelection(c, SwingUtilities.isRightMouseButton(e)));
+                TextEditor t = canvas.textEditor();
+                if (t != null && !SwingUtilities.isRightMouseButton(e)) {
+                    t.format(m -> m.color(c));
+                    t.requestFocusInWindow();
+                } else run(() -> paintSelection(c, SwingUtilities.isRightMouseButton(e)));
             }
         });
         return s;
@@ -720,7 +732,7 @@ final class MainWindow extends JFrame implements Canvas.Host {
             for (Fig f : p.figs)
                 if (f.sel) {
                     if (fill) f.fill = c;
-                    else f.stroke = c;
+                    else f.style("stroke", c);
                 }
             if (fill) return;
             for (Atom a : p.atoms) if (a.sel) a.color = c;
@@ -940,8 +952,10 @@ final class MainWindow extends JFrame implements Canvas.Host {
         b.add(documentsMenu);
         JMenu h = menu(b, "Help", 'H');
         item(h, "Mouse and Keyboard", "F1", this::help);
+        item(h, "Check for Updates", null, () -> checkUpdates(true));
+        check(h, "Update Automatically", null, Settings.updates, v -> Settings.updates = v);
         item(h, "About MolBoard", null, () -> JOptionPane.showMessageDialog(this,
-                "MolBoard 1.1\nA free structure editor.\n\nChemistry by the Chemistry Development Kit (LGPL),\nnames by OPSIN and Orthonym (MIT), look by FlatLaf (Apache 2.0),",
+                "MolBoard " + (Updater.VERSION == null ? "(development)" : Updater.VERSION) + "\nA free structure editor.\n\nChemistry by the Chemistry Development Kit (LGPL),\nnames by OPSIN and Orthonym (MIT), look by FlatLaf (Apache 2.0),",
                 "About", JOptionPane.PLAIN_MESSAGE, new ImageIcon(appIcon(64))));
         return b;
     }
@@ -964,11 +978,26 @@ final class MainWindow extends JFrame implements Canvas.Host {
         (draw ? drawModeButton : structureMode).setSelected(true);
         String card = draw ? "draw" : "structure";
         ((CardLayout) left.getLayout()).show(left, card);
-        ((CardLayout) second.getLayout()).show(second, card);
+        ((CardLayout) second.getLayout()).show(second, canvas.textEditor() != null ? "text" : card);
         for (Component c : structureOnly) c.setVisible(!draw);
         canvas.setTool(draw ? Tool.SELECT : Tool.DRAW);
         revalidate();
     }
+
+    @Override
+    public void textEditing(TextEditor e) {
+        boolean start = e != null && !editingText;
+        if (start) textBar.edit(e);
+        else if (e == null) textBar.edit(null);
+        else textBar.refresh();
+        if (start || e == null) {
+            editingText = e != null;
+            ((CardLayout) second.getLayout()).show(second, start ? "text" : canvas.drawMode ? "draw" : "structure");
+            hint.setText(start ? "Ctrl+↓ subscript, Ctrl+↑ superscript, Ctrl+B bold. Select a part to change just that; Esc or a click outside ends" : hintFor(canvas.tool));
+        }
+    }
+
+    private boolean editingText;
 
     @Override
     public void toolChanged() {
@@ -1005,6 +1034,7 @@ final class MainWindow extends JFrame implements Canvas.Host {
             case PAIR -> "Click an atom to add lone pairs, up to four; one more click removes them. Right click the button for dots or lines";
             case FORMAT -> "Click the object to take the style from, then the objects to change";
             case PASTE -> "Click to place, near an atom it joins (Shift: does not). Ctrl+click places more, ← → turn, Tab mirrors, Esc cancels. Drag to size a picture";
+            case TEXT -> "Click and type, or drag a box in which the lines will be broken. Click a text to edit it";
             case TABLE -> "Drag to outline the table";
             case CALLOUT -> "Drag the box and type. Move the tip with Edit nodes";
             case CURVE, POLYLINE, POLYGON -> "Click to add points, double-click or right click to finish";
@@ -1242,12 +1272,65 @@ final class MainWindow extends JFrame implements Canvas.Host {
         show(docs.get(Math.min(i, docs.size() - 1)));
     }
 
+    /** Downloads a new version in the background. Unless asked for, it stays silent when there is none or no connection. */
+    void checkUpdates(boolean asked) {
+        if (updating) return;
+        updating = true;
+        if (asked) tell("Looking for a new version…");
+        new SwingWorker<String, Void>() {
+            @Override
+            protected String doInBackground() throws Exception {
+                return Updater.update();
+            }
+
+            @Override
+            protected void done() {
+                updating = false;
+                try {
+                    String v = get();
+                    if (v != null) offerRestart(v);
+                    if (asked) tell(v == null ? "This is the newest version" : "MolBoard " + v + " is ready, it will start next time");
+                } catch (Exception e) {
+                    if (asked) tell("Could not look for updates: " + (e.getCause() == null ? e : e.getCause()).getMessage());
+                }
+            }
+        }.execute();
+    }
+
+    private boolean updating;
+    private JButton restartButton;
+
+    private void offerRestart(String version) {
+        if (restartButton == null) {
+            restartButton = new JButton();
+            restartButton.setFocusable(false);
+            restartButton.setToolTipText("The new version is downloaded. It starts by itself next time, or right now with this button");
+            restartButton.addActionListener(e -> {
+                restarting = true;
+                exit();
+                restarting = false;
+            });
+            getJMenuBar().add(Box.createHorizontalGlue());
+            getJMenuBar().add(restartButton);
+        }
+        restartButton.setText("Restart to Update to " + version);
+        getJMenuBar().revalidate();
+    }
+
+    private boolean restarting;
+
     private void exit() {
         canvas.finishText();
         for (Doc d : List.copyOf(docs)) if (!settle(d)) return;
         docs.forEach(this::dropAutosave);
         Settings.save();
         dispose();
+        if (restarting)
+            try {
+                Updater.restart();
+            } catch (java.io.IOException e) {
+                // the user can start it by hand
+            }
         System.exit(0);
     }
 
@@ -2087,7 +2170,17 @@ final class MainWindow extends JFrame implements Canvas.Host {
                   Ctrl + wheel              zoom
                   Shift + wheel             scroll sideways
 
-                Text accepts _{subscript} and ^{superscript}.""");
+                Text
+                  Click / Drag              type / draw a box in which the lines are broken
+                  Ctrl + ↓, Ctrl + ↑        subscript, superscript (also Ctrl + = and Ctrl + Shift + =)
+                  Ctrl + B, I, U            bold, italic, underlined
+                  Ctrl + L, E, R            align left, centre, right
+                  Ctrl + Space              clear formatting
+                  Ctrl + Shift + V          paste without formatting
+                  Esc                       finish
+                  H2O, SO4^2-, Ca2+, 13C NMR, pKa, ->    get their indices and arrows while typing;
+                                            Ctrl + Z takes them back
+                  _{lower}, ^{upper}        work everywhere, also in tables and above arrows""");
         t.setEditable(false);
         t.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 12));
         JOptionPane.showMessageDialog(this, new JScrollPane(t), "Mouse and Keyboard", JOptionPane.PLAIN_MESSAGE);

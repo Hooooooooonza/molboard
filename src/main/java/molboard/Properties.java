@@ -106,7 +106,7 @@ final class Properties extends JDialog {
         return b;
     }
 
-    private static final String[] FONTS;
+    static final String[] FONTS;
 
     static {
         List<String> l = new ArrayList<>(List.of(Font.SANS_SERIF, Font.SERIF, Font.MONOSPACED));
@@ -554,7 +554,7 @@ final class Properties extends JDialog {
     private void line(List<Fig> figs) {
         Fig f = figs.stream().filter(x -> x.styleNames().contains("width")).findFirst().orElseThrow();
         Rows r = new Rows();
-        r.put("Colour", color(f.stroke, "Default", c -> figs.forEach(x -> x.stroke = c)));
+        r.put("Colour", color(f.stroke, "Default", c -> figs.forEach(x -> x.style("stroke", c))));
         r.put("Width", size(f.width, 0.02, 20, v -> figs.forEach(x -> x.width = v)));
         r.put("Line", choice(new String[]{"Solid", "Dashed", "Dotted", "Dash and dot"}, f.dashed ? f.pattern + 1 : 0, i -> figs.forEach(x -> {
             x.dashed = i > 0;
@@ -608,9 +608,11 @@ final class Properties extends JDialog {
         Runnable fit = () -> figs.forEach(Painter::fitText);
         if (figs.size() == 1) {
             if (f.kind == Fig.Kind.TEXT || f.kind == Fig.Kind.CALLOUT) r.put("Text", area(f.text, 4, s -> {
-                f.text = s;
+                Rich.retext(f, s);
                 fit.run();
             }));
+            if (f.kind == Fig.Kind.TEXT || f.kind == Fig.Kind.CALLOUT)
+                r.put(null, button("Edit on the Page…", "Fonts, sizes, colours and indices for parts of the text", () -> canvas.editText(f)));
             if (f.kind == Fig.Kind.BRACKETS) {
                 r.put("Lower index", text(f.text, s -> f.text = s));
                 r.put("Upper index", text(f.above, s -> f.above = s));
@@ -621,23 +623,23 @@ final class Properties extends JDialog {
             }
         }
         r.put("Font", font(f.family, s -> {
-            figs.forEach(x -> x.family = s);
+            figs.forEach(x -> x.style("family", s));
             fit.run();
         }));
         r.put("Size, pt", number(Math.round(f.fontSize / PT * 10) / 10.0, 1, 400, 1, v -> {
-            figs.forEach(x -> x.fontSize = v * PT);
+            figs.forEach(x -> x.style("fontSize", v * PT));
             fit.run();
         }));
-        r.put("Colour", color(f.stroke, "Default", c -> figs.forEach(x -> x.stroke = c)));
+        r.put("Colour", color(f.stroke, "Default", c -> figs.forEach(x -> x.style("stroke", c))));
         r.put(null, row(check("Bold", f.bold, on -> {
-            figs.forEach(x -> x.bold = on);
+            figs.forEach(x -> x.style("bold", on));
             fit.run();
         }), check("Italic", f.italic, on -> {
-            figs.forEach(x -> x.italic = on);
+            figs.forEach(x -> x.style("italic", on));
             fit.run();
         })));
         if (f.boxLike()) {
-            r.put(null, row(check("Underlined", f.underline, on -> figs.forEach(x -> x.underline = on)), check("Struck out", f.strike, on -> figs.forEach(x -> x.strike = on))));
+            r.put(null, row(check("Underlined", f.underline, on -> figs.forEach(x -> x.style("underline", on))), check("Struck out", f.strike, on -> figs.forEach(x -> x.style("strike", on)))));
             r.put("Alignment", choice(new String[]{"Left", "Centred", "Right"}, f.align, i -> figs.forEach(x -> x.align = i)));
             r.put("Line spacing, %", number(Math.round(f.spacing * 100), 60, 400, 10, v -> {
                 figs.forEach(x -> x.spacing = v / 100);
@@ -648,6 +650,10 @@ final class Properties extends JDialog {
                 fit.run();
             }));
             if (f.kind == Fig.Kind.TEXT) {
+                r.put(null, check("Break lines at the width of the box", f.wrap > 0, on -> {
+                    figs.stream().filter(x -> x.kind == Fig.Kind.TEXT).forEach(x -> x.wrap = on ? x.frame().width : 0);
+                    fit.run();
+                }));
                 r.put(null, check("Frame", f.framed, on -> figs.forEach(x -> x.framed = on)));
                 r.put("Background", color(f.fill, "Transparent", c -> figs.forEach(x -> x.fill = c)));
             }

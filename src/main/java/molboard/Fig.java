@@ -29,6 +29,10 @@ final class Fig {
     String text = "";
     /** Reaction conditions drawn over / under an arrow. */
     String above = "", below = "";
+    /** Parts of the text that look different; empty when all of it looks like the figure says. */
+    List<Rich.Span> spans = List.of();
+    /** Width at which the lines of a text are broken; 0 for no limit. */
+    double wrap;
     double fontSize = 4.2;
     boolean bold, italic, formula;
     byte[] image;
@@ -81,7 +85,34 @@ final class Fig {
     /** Takes over the given style properties of another object. */
     void copyStyle(Fig o, java.util.Collection<String> names) {
         for (String n : names) set(n, o.get(n));
+        restyle(names);
         if (kind == Kind.TEXT || kind == Kind.TABLE) Painter.fitText(this);
+    }
+
+    /** Gives the whole text the named properties of the figure, also where parts of it had their own. */
+    void restyle(java.util.Collection<String> names) {
+        if (spans.isEmpty()) return;
+        spans = spans.stream().map(s -> {
+            Rich.Mark m = s.mark();
+            for (String n : names)
+                m = switch (n) {
+                    case "family" -> m.family(family);
+                    case "fontSize" -> m.size(fontSize);
+                    case "bold" -> m.bold(bold);
+                    case "italic" -> m.italic(italic);
+                    case "underline" -> m.underline(underline);
+                    case "strike" -> m.strike(strike);
+                    case "stroke" -> m.color(stroke);
+                    default -> m;
+                };
+            return new Rich.Span(s.length(), m);
+        }).toList();
+    }
+
+    /** Sets one property of the look for the whole text. */
+    void style(String name, Object v) {
+        set(name, v);
+        restyle(List.of(name));
     }
 
     static void saveBase() {
@@ -161,6 +192,8 @@ final class Fig {
         f.dashed = dashed;
         f.pattern = pattern;
         f.text = text;
+        f.spans = spans;
+        f.wrap = wrap;
         f.above = above;
         f.below = below;
         f.fontSize = fontSize;
@@ -400,7 +433,12 @@ final class Fig {
             pts.get(0).setLocation(c.getX() - w, c.getY() - h);
             pts.get(1).setLocation(c.getX() + w, c.getY() + h);
             if (pts.size() > 2) t.transform(pts.get(2), pts.get(2));
-            if (kind == Kind.TEXT || kind == Kind.PLUS) fontSize *= Math.sqrt(sx * sy);
+            if (kind == Kind.TEXT || kind == Kind.PLUS) {
+                double k = Math.sqrt(sx * sy);
+                fontSize *= k;
+                wrap *= k;
+                if (Math.abs(k - 1) > 1e-12) spans = spans.stream().map(s -> new Rich.Span(s.length(), s.mark().size(s.mark().size() * k))).toList();
+            }
         } else {
             for (var p : pts) t.transform(p, p);
         }

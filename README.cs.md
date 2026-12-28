@@ -27,6 +27,16 @@ Po změně zdrojového kódu spusťte `mvn package`, spouštěcí skripty samy z
 Tlačítka s malým trojúhelníkem mají další volby. Otevře je pravé tlačítko myši nebo klik na trojúhelník: indexy R skupin,
 zaoblení a zakončení oblých šipek, tloušťka a čárkování čar, začátek číslování. Hotový objekt upravíte dvojklikem (vlastnosti).
 
+### Psaní textu
+
+Nástroj **T**: klik a piš, nebo tažením vyznač rámeček, ve kterém se budou řádky zalamovat. Hotový text se otevře dvojklikem.
+Při psaní se nahoře objeví lišta s fontem, velikostí, barvou, tučným, indexy, zarovnáním a symboly; platí pro označenou část.
+
+- **Ctrl+↓** dolní index, **Ctrl+↑** horní index, **Ctrl+B / I / U** tučné, kurzíva, podtržení, **Ctrl+mezerník** zruší formátování, **Esc** konec
+- H2O, SO4^2-, Ca2+, 13C NMR, pKa nebo -> se po dopsání slova upraví samy. **Ctrl+Z** úpravu vrátí, vypnout jde ve volbách na konci lišty
+- Text zkopírovaný z Wordu nebo z webu si nechá indexy, tučné a kurzívu; **Ctrl+Shift+V** vloží jen čistý text
+- Tažením za levou nebo pravou stranu označeného textu se mění šířka, ve které se zalamuje
+
 ## Vlastnosti a styly
 
 Dvojklik na objekt (nebo Alt+Shift+S) otevře Properties. Změny se ukazují hned a jdou vrátit.
@@ -100,9 +110,10 @@ Automatické zálohy a vlastní šablony jsou v `~/.local/share/molboard`, na Wi
 - `Elements`, `Labels`, `Chem` – valence, zkratky skupin, napojení na CDK
 - `Look`, `Properties` – vzhled struktur a okno vlastností; `Search`, `Sequence`, `Shapes` – hledání, peptidy, hotové tvary
 - `Ops`, `Template` – úpravy struktury, šablony a fúze kruhů
+- `Rich`, `TextEditor`, `TextBar`, `Smart` – formátovaný text, jeho editor na stránce s lištou a rozpoznávání vzorců
 - `Painter`, `Text` – vykreslování; `FileIO`, `Clip` – soubory a schránka
 - `Canvas`, `Tool` – plátno a nástroje; `MainWindow`, `Dialogs`, `Icons` – okno
-- `Geometry`, `Scene3D`, `Viewer3D` – výpočet 3D tvaru, jeho vykreslení a okno; `Namer` – napojení na Orthonym
+- `Geometry`, `Scene3D`, `Viewer3D` – výpočet 3D tvaru, jeho vykreslení a okno; `Namer` – napojení na Orthonym; `Updater` – aktualizace z GitHubu (stažený jar je ve složce `updates` u dat programu, instalace se nemění)
 
 `package.sh` vytvoří balíček s vlastní Javou pro systém, na kterém běží. Na GitHubu to pro Windows i Linux dělá `.github/workflows/build.yml`;
 štítek jako `v1.0.0` navíc vydá novou verzi.
