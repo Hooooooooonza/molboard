@@ -109,6 +109,18 @@ Ctrl+Shift+I pojmenuje výběr nebo všechny struktury na stránce anglicky podl
 nabídne stáhnout. K tomu je třeba 64bitový Python 3.10 až 3.14 a asi 320 MB na disku. Po instalaci pracuje bez internetu. Je určený pro organickou chemii.
 Odinstaluje se smazáním složky `orthonym` ve složce s daty programu.
 
+## Údaje z databází
+
+Vyberte molekulu a klikněte na kulaté „i“ vedle výběru, na tlačítko s databází na horním panelu, nebo stiskněte Ctrl+Shift+D. Program najde
+přesně tuto látku v databázích PubChem a ChEBI a ukáže triviální názvy a synonyma, nebezpečnost, toxicitu (například LD50), vlastnosti
+a účinky. Každý údaj má uvedený zdroj. Bez výběru se hledají všechny látky na stránce. „Other Forms…“ ukáže jiné stereoizomery, izotopy a náboje.
+
+Opačně to jde přes Ctrl+Shift+B: napište triviální nebo obchodní název či číslo CAS. Fungují i mnohé české názvy a překlepy.
+Z nabídnutých látek jednu vložíte tlačítkem „Put on Page“ rovnou na stránku, nebo „Copy SMILES“ zkopíruje její SMILES.
+
+Je potřeba internet. U nakreslené látky se posílá jen InChIKey (otisk struktury), při hledání podle názvu napsaný text. Bez stisku
+tlačítka se neposílá nic. Údaje pocházejí z mnoha zdrojů a mohou se lišit; pro práci v laboratoři platí bezpečnostní list.
+
 ## Reakční kalkulačka
 
 Nakreslete výchozí látky, šipku a produkty a stiskněte Ctrl+Shift+Q (tlačítko s vahami). Rovnice se sama vyčíslí;

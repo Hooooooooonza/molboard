@@ -197,6 +197,7 @@ final class Icons {
                 case "CALLOUT" -> p.poly(true, 3, 4, 21, 4, 21, 15, 12, 15, 7, 21, 8, 15, 3, 15).hot().line(7, 8, 17, 8).line(7, 11, 14, 11);
                 case "delocalise" -> p.ngon(5, 12, 12.5, 10).hot().dash().oval(7.5, 8.5, 9, 9);
                 case "multicentre" -> p.ngon(5, 10, 14, 8).hot().line(10, 14, 21, 4).dot(10, 14, 2);
+                case "database" -> p.oval(3, 3, 13, 5).line(3, 5.5, 3, 16).line(16, 5.5, 16, 10).line(3, 16, 5, 18).line(5, 18, 9, 18.6).line(3, 11, 5, 13).line(5, 13, 8, 13.4).hot().oval(11, 11, 8, 8).line(18, 18, 21.5, 21.5);
                 case "search" -> p.hex(9, 9, 6).hot().oval(9, 9, 9, 9).line(17, 17, 21, 21);
                 case "group" -> p.rect(5, 5, 8, 7).oval(11, 11, 8, 8).hot().dash().rect(2.5, 2.5, 19, 19);
                 case "distribute-h" -> p.line(3, 3, 3, 21).line(21, 3, 21, 21).hot().rect(9, 6, 6, 12);

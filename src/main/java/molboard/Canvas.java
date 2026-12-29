@@ -30,6 +30,9 @@ final class Canvas extends JComponent {
             return new int[]{3, 3};
         }
 
+        /** Looks for the selected molecule in public databases. */
+        default void lookUp() { }
+
         /** Lets the user edit the cells of a table. */
         default void editTable(Fig f) { }
 
@@ -107,6 +110,7 @@ final class Canvas extends JComponent {
         this.doc = doc;
         this.host = host;
         setFocusable(true);
+        ToolTipManager.sharedInstance().registerComponent(this);
         setFocusTraversalKeysEnabled(false);
         setLayout(null);
         MouseAdapter m = new MouseAdapter() {
@@ -402,6 +406,25 @@ final class Canvas extends JComponent {
         return new Rectangle2D.Double(b.getX() - 2.5, b.getY() - 2.5, b.getWidth() + 5, b.getHeight() + 5);
     }
 
+    /** Centre of the button that finds the selected molecule in databases; null when no whole molecule is selected. */
+    private Point2D badge() {
+        Rectangle2D f = tool == Tool.SELECT && editor == null ? selectionFrame() : null;
+        if (f == null) return null;
+        List<Atom> l = page().selectedAtoms();
+        if (l.size() < 2 || page().components(l).stream().noneMatch(c -> c.size() > 1 && c.stream().allMatch(a -> a.sel))) return null;
+        return new Point2D.Double(f.getMaxX() + 17 / zoom, f.getY() + 6 / zoom);
+    }
+
+    private boolean onBadge(double x, double y) {
+        Point2D b = badge();
+        return b != null && b.distance(x, y) < 11 / zoom;
+    }
+
+    @Override
+    public String getToolTipText(MouseEvent e) {
+        return !down && onBadge(toMmX(e.getX()), toMmY(e.getY())) ? "Find this compound in databases: names, hazards, toxicity, properties" : null;
+    }
+
     private int handleAt(double x, double y) {
         Rectangle2D f = selectionFrame();
         if (f == null) return -1;
@@ -450,6 +473,11 @@ final class Canvas extends JComponent {
         orig = null;
         hit(px, py);
         handle = node = -1;
+        if (onBadge(px, py)) {
+            down = false;
+            if (clicks == 1) host.lookUp();
+            return;
+        }
         switch (tool) {
             case SELECT, ROTATE -> {
                 handle = handleAt(px, py);
@@ -1591,6 +1619,15 @@ final class Canvas extends JComponent {
             for (double[] h : HANDLES) {
                 double x = f.getX() + f.getWidth() * h[0], y = f.getY() + f.getHeight() * h[1];
                 g.fill(tool == Tool.ROTATE ? new Ellipse2D.Double(x - r, y - r, 2 * r, 2 * r) : new Rectangle2D.Double(x - r, y - r, 2 * r, 2 * r));
+            }
+            Point2D b = down ? null : badge();
+            if (b != null) {
+                r = (onBadge(mx, my) ? 10.5 : 9) / zoom;
+                g.fill(new Ellipse2D.Double(b.getX() - r, b.getY() - r, 2 * r, 2 * r));
+                g.setColor(Color.WHITE);
+                double u = 1 / zoom;
+                g.fill(new Ellipse2D.Double(b.getX() - 1.4 * u, b.getY() - 5.6 * u, 2.8 * u, 2.8 * u));
+                g.fill(new RoundRectangle2D.Double(b.getX() - 1.2 * u, b.getY() - 1.4 * u, 2.4 * u, 7 * u, u, u));
             }
         }
     }

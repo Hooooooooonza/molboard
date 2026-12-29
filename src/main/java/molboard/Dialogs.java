@@ -256,7 +256,8 @@ final class Dialogs {
     }
 
     /** Structure from an English name; the built-in library answers first. */
-    static Page fromName(Component parent) {
+    /** A name that is not understood can be searched for in databases. */
+    static Page fromName(Component parent, Consumer<String> databases) {
         JTextField f = new JTextField(32);
         List<String> known = new ArrayList<>();
         Library.ALL.values().forEach(m -> known.addAll(m.keySet()));
@@ -288,7 +289,9 @@ final class Dialogs {
                 for (var e : m.entrySet()) if (e.getKey().equalsIgnoreCase(name)) return Chem.fromSmiles(e.getValue());
             return Chem.fromName(name);
         } catch (Exception e) {
-            error(parent, e);
+            Object[] o = {"Search in Databases", "Cancel"};
+            if (JOptionPane.showOptionDialog(parent, "\"" + (name.length() > 60 ? name.substring(0, 60) + "…" : name) + "\" is not a systematic name that can be drawn.\nPubChem and ChEBI know trivial and trade names. Search there?",
+                    "Structure from Name", JOptionPane.DEFAULT_OPTION, JOptionPane.QUESTION_MESSAGE, null, o, o[0]) == 0) databases.accept(name);
             return null;
         }
     }

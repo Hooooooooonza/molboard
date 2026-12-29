@@ -18,6 +18,8 @@ A free editor of chemical structures for Windows and Linux, written in Java. The
 - Formula, masses, names, InChI, SMILES, R/S and E/Z, tautomers, stereoisomers, structure check
 - Reaction calculator: balances the equation and works out amounts
 - Search for a drawn structure in a folder of files
+- Data about the drawn compound from PubChem and ChEBI: common names and synonyms, hazards, toxicity, properties, medical use. Only its InChIKey is sent, and only when you ask
+- Compounds by common name, trade name or CAS number, even misspelt or in another language, straight to the page or as SMILES
 - Built-in 3D view with measuring, and export of 3D coordinates as MOL or XYZ
 - Systematic names through the optional program Orthonym
 

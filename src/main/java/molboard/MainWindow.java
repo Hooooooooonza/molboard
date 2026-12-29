@@ -381,6 +381,7 @@ final class MainWindow extends JFrame implements Canvas.Host {
         action(general, "table", "Periodic table (F7)", this::showPeriodic);
         action(general, "name", "Structure from name (F8)", this::fromName);
         action(general, "naming", "Name for structure (Ctrl+Shift+I)", this::nameStructure);
+        action(general, "database", "Find the drawn compound in databases: names, hazards, toxicity (Ctrl+Shift+D)", this::lookUp);
         action(general, "calc", "Calculate properties (Ctrl+Shift+P)", this::calculate);
         action(general, "properties", "Properties of the selection", this::showProperties);
     }
@@ -910,6 +911,8 @@ final class MainWindow extends JFrame implements Canvas.Host {
         item(g, "Structure from SMILES or InChI…", "ctrl shift M", this::fromText);
         t.add(g);
         item(t, "Search for Structure in Files…", "ctrl shift U", this::searchFiles);
+        item(t, "Find Drawn Compound in Databases", "ctrl shift D", this::lookUp);
+        item(t, "Find Compound by Name in Databases…", "ctrl shift B", this::findCompound);
         item(t, "Peptide Sequence…", null, this::sequence);
         item(t, "Reaction Calculator…", "ctrl shift Q", this::reactionCalculator);
         item(t, "Calculate…", "ctrl shift P", this::calculate);
@@ -1756,7 +1759,10 @@ final class MainWindow extends JFrame implements Canvas.Host {
     }
 
     private void fromName() {
-        Page p = Dialogs.fromName(this);
+        Page p = Dialogs.fromName(this, s -> {
+            compounds().ask();
+            compounds().search(s);
+        });
         if (p != null) canvas.insert(p, false);
     }
 
@@ -1808,7 +1814,41 @@ final class MainWindow extends JFrame implements Canvas.Host {
         }.execute();
     }
 
-    private void browse(String url) {
+    private CompoundWindow compounds;
+
+    private CompoundWindow compounds() {
+        if (compounds == null) compounds = new CompoundWindow(this);
+        return compounds;
+    }
+
+    private void findCompound() {
+        compounds().ask();
+    }
+
+    /** Shows what databases know about the selected molecules, or about everything drawn on the page. */
+    @Override
+    public void lookUp() {
+        Page p = canvas.page().copy();
+        List<Atom> sel = p.selectedAtoms();
+        // Part of a molecule means the whole of it.
+        List<List<Atom>> l = p.components(sel.isEmpty() ? p.atoms : sel);
+        if (l.isEmpty()) {
+            findCompound();
+            return;
+        }
+        compounds().setVisible(true);
+        compounds().find(canvas.page(), p, l);
+    }
+
+    /** Hangs a structure on the cursor of the page. */
+    void hang(Page p) {
+        if (compounds != null) compounds.setVisible(false);
+        toFront();
+        canvas.place(p);
+        canvas.requestFocus();
+    }
+
+    void browse(String url) {
         try {
             Desktop.getDesktop().browse(java.net.URI.create(url));
         } catch (java.io.IOException | RuntimeException e) {
@@ -1888,18 +1928,24 @@ final class MainWindow extends JFrame implements Canvas.Host {
             JOptionPane.showMessageDialog(this, "The page has changed meanwhile. Name the structure again.");
             return;
         }
+        Map<java.awt.geom.Rectangle2D, String> m = new LinkedHashMap<>();
+        for (Namer.Result r : names) if (r.name() != null) m.put(r.bounds(), r.name());
+        label(m);
+    }
+
+    /** Writes names below the structures with the given bounds. */
+    void label(Map<? extends java.awt.geom.Rectangle2D, String> names) {
         canvas.edit(() -> {
-            for (Namer.Result r : names) {
-                if (r.name() == null) continue;
+            names.forEach((r, name) -> {
                 Fig f = new Fig(Fig.Kind.TEXT, 0, 0, 1, 1);
-                f.text = Namer.wrap(r.name(), 42);
+                f.text = Namer.wrap(name, 42);
                 f.fontSize = 3.5;
                 Painter.fitText(f);
                 var b = f.frame();
-                double x = Math.max(2, Math.min(canvas.doc().width - b.width - 2, r.bounds().getCenterX() - b.width / 2));
-                f.transform(AffineTransform.getTranslateInstance(x, r.bounds().getMaxY() + 5));
+                double x = Math.max(2, Math.min(canvas.doc().width - b.width - 2, r.getCenterX() - b.width / 2));
+                f.transform(AffineTransform.getTranslateInstance(x, r.getMaxY() + 5));
                 canvas.page().figs.add(f);
-            }
+            });
         });
     }
 
@@ -2211,6 +2257,9 @@ final class MainWindow extends JFrame implements Canvas.Host {
                   H2O, SO4^2-, Ca2+, 13C NMR, pKa, ->    get their indices and arrows while typing;
                                             Ctrl + Z takes them back
                   _{lower}, ^{upper}        work everywhere
+                  Ctrl+Shift+D              what PubChem and ChEBI know about the drawn compound: names, hazards,
+                                            toxicity, properties; also the round i next to a selected molecule
+                  Ctrl+Shift+B              finds compounds by a common or trade name and puts them on the page
                   Arrow text button         text above and below an arrow, Tab goes to the other one;
                                             double click a text at an arrow, at brackets or in a table to edit it""");
         t.setEditable(false);
