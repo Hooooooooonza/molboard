@@ -59,6 +59,10 @@ final class Canvas extends JComponent {
     /** Ending and height of curved arrows, see {@link Fig#bend()}. */
     Fig.Head arcHead = Fig.Head.END;
     double arcBend = 0.35;
+    /** The side a curved arrow bends to is chosen by what is around; Tab turns it over while drawing. */
+    boolean arcAuto = true;
+    private boolean arcFlip;
+    private int arcSide;
     /** Pen of newly drawn figures. */
     double penWidth = Fig.base.width;
     boolean penDashed = Fig.base.dashed;
@@ -112,8 +116,10 @@ final class Canvas extends JComponent {
                 track(e);
                 if (editor != null) {
                     finishText();
-                    if (tool == Tool.TEXT) setTool(Tool.SELECT);
                     down = false;
+                    // From one arrow text straight to another one.
+                    if (tool == Tool.NOTE && SwingUtilities.isLeftMouseButton(e) && noteAt(mx, my) != null) openNote();
+                    else if (tool == Tool.TEXT || tool == Tool.NOTE) setTool(Tool.SELECT);
                     return;
                 }
                 if (SwingUtilities.isRightMouseButton(e)) rightClick();
@@ -377,6 +383,7 @@ final class Canvas extends JComponent {
 
     private Fig figAt(double x, double y) {
         for (int i = page().figs.size() - 1; i >= 0; i--) if (page().figs.get(i).hit(x, y, tol())) return page().figs.get(i);
+        for (int i = page().figs.size() - 1; i >= 0; i--) if (Slot.at(page().figs.get(i), x, y) != null) return page().figs.get(i);
         return null;
     }
 
@@ -438,7 +445,8 @@ final class Canvas extends JComponent {
         px = mx;
         py = my;
         down = true;
-        dragging = copied = chainFlip = erased = false;
+        dragging = copied = chainFlip = arcFlip = erased = false;
+        arcSide = 0;
         orig = null;
         hit(px, py);
         handle = node = -1;
@@ -447,11 +455,11 @@ final class Canvas extends JComponent {
                 handle = handleAt(px, py);
                 if (clicks == 2 && handle < 0) {
                     down = false;
-                    if (hitFig != null && (hitFig.kind == Fig.Kind.TEXT || hitFig.kind == Fig.Kind.CALLOUT)) {
-                        startText(hitFig);
+                    Slot s = hitFig == null ? null : hitFig.kind == Fig.Kind.TABLE ? Slot.cellAt(hitFig, px, py) : Slot.at(hitFig, px, py);
+                    if (s != null || hitFig != null && (hitFig.kind == Fig.Kind.TEXT || hitFig.kind == Fig.Kind.CALLOUT)) {
+                        startText(hitFig, s);
                         caretAt(px, py);
                     }
-                    else if (hitFig != null && hitFig.kind == Fig.Kind.TABLE) host.editTable(hitFig);
                     else if (hitAtom != null || hitBond != null || hitFig != null) host.showProperties();
                 }
             }
@@ -704,13 +712,15 @@ final class Canvas extends JComponent {
                 });
                 if (f != null && f.kind == Fig.Kind.TABLE) {
                     setTool(Tool.SELECT);
-                    host.editTable(f);
-                } else if (f != null && f.kind == Fig.Kind.CALLOUT) startText(f);
+                    startText(f, Slot.cell(0, 0));
+                } else if (f != null && f.kind == Fig.Kind.CALLOUT) startText(f, null);
             }
+            case NOTE -> openNote();
             case MAP -> mapAtoms(drag);
             case TEXT -> {
-                if (hitFig != null && !drag && (hitFig.kind == Fig.Kind.TEXT || hitFig.kind == Fig.Kind.CALLOUT)) {
-                    startText(hitFig);
+                Slot at = hitFig == null || drag ? null : hitFig.kind == Fig.Kind.TABLE ? Slot.cellAt(hitFig, px, py) : Slot.at(hitFig, px, py);
+                if (at != null || hitFig != null && !drag && (hitFig.kind == Fig.Kind.TEXT || hitFig.kind == Fig.Kind.CALLOUT)) {
+                    startText(hitFig, at);
                     caretAt(px, py);
                 } else {
                     Fig f = new Fig(Fig.Kind.TEXT, px, py - 2.5, px, py);
@@ -721,7 +731,7 @@ final class Canvas extends JComponent {
                         f.pts.get(0).setLocation(Math.min(px, mx), Math.min(py, my));
                         Painter.fitText(f);
                     }
-                    startText(f);
+                    startText(f, null);
                 }
             }
             default -> {
@@ -921,7 +931,12 @@ final class Canvas extends JComponent {
         else if (hitBond != null) {
             page().bonds.remove(hitBond);
             page().reindex();
-        } else page().figs.remove(hitFig);
+        } else {
+            // Rubbing out a text at an arrow leaves the arrow.
+            Slot s = hitFig.hit(mx, my, tol()) ? null : Slot.at(hitFig, mx, my);
+            if (s != null) s.store(hitFig, Rich.plain("", Slot.base(hitFig)), hitFig.noteAlign, hitFig.noteSpacing);
+            else page().figs.remove(hitFig);
+        }
         hitAtom = null;
         hitBond = null;
         hitFig = null;
@@ -1107,7 +1122,14 @@ final class Canvas extends JComponent {
         if (tool == Tool.LINE) f.head = head;
         if (tool == Tool.ARC) f.head = arcHead;
         if (tool != Tool.BRACKETS && tool != Tool.ARROW) pen(f);
-        if (tool == Tool.ARC) f.setBend(arcBend);
+        if (tool == Tool.ARC) {
+            double k = arcBend;
+            if (arcAuto) {
+                arcSide = Ops.bendSide(page(), f, Math.abs(k), arcSide);
+                k = Math.abs(k) * arcSide;
+            }
+            f.setBend(arcFlip ? -k : k);
+        }
         if (tool == Tool.CALLOUT) {
             Rectangle2D.Double q = f.frame();
             f.pts.add(new Point2D.Double(q.x + q.width * 0.2, q.y + q.height + Math.max(4, q.height * 0.5)));
@@ -1131,10 +1153,10 @@ final class Canvas extends JComponent {
 
     // ---- text editing --------------------------------------------------------------------------
 
-    private void startText(Fig f) {
+    private void startText(Fig f, Slot slot) {
         editing = f;
         if (!page().figs.contains(f)) Painter.fitText(f);
-        editor = new TextEditor(f, zoom, ink());
+        editor = new TextEditor(f, slot, zoom, ink(), paper());
         TextEditor e = editor;
         e.resized = () -> {
             if (editor != e) return;
@@ -1150,6 +1172,21 @@ final class Canvas extends JComponent {
             finishText();
             setTool(Tool.SELECT);
         };
+        e.move = (on, down) -> {
+            Slot next = next(f, slot, on, down);
+            finishText();
+            if (next == null || !page().figs.contains(f)) {
+                setTool(Tool.SELECT);
+                return;
+            }
+            if (next.part() == Slot.Part.CELL && next.row() == new Slot.Grid(f).h.length) edit(() -> {
+                f.text += "\n";
+                if (!f.spans.isEmpty()) f.spans = Rich.join(f.spans, new Rich.Span(1, Slot.base(f)));
+                Painter.fitText(f);
+            });
+            startText(f, next);
+            editor.selectAll();
+        };
         add(e);
         e.resized.run();
         e.setCaretPosition(e.getDocument().getLength());
@@ -1158,25 +1195,94 @@ final class Canvas extends JComponent {
         repaint();
     }
 
+    /** The text to edit after this one; null when there is none. The row after the last one of a table is a new one. */
+    private static Slot next(Fig f, Slot s, int on, int down) {
+        if (s.part() != Slot.Part.CELL) {
+            List<Slot> l = Slot.notes(f);
+            return l.get((l.indexOf(s) + 1) % l.size());
+        }
+        Slot.Grid g = new Slot.Grid(f);
+        int n = g.w.length, at = s.row() * n + s.col() + on + down * n;
+        return at < 0 || down > 0 && at >= n * g.h.length ? null : Slot.cell(at / n, at % n);
+    }
+
+    /** A place for a text and the arrow or brackets it belongs to. */
+    private record Note(Fig f, Slot slot) {}
+
+    /** The place for an arrow text nearest to a point, or null when no arrow is around. */
+    private Note noteAt(double x, double y) {
+        Note best = null;
+        double reach = 9;
+        for (Fig f : page().figs)
+            for (Slot s : Slot.notes(f)) {
+                Rectangle2D r = s.area(f, 0.5).getBounds2D();
+                double d = Math.hypot(Math.max(0, Math.max(r.getMinX() - x, x - r.getMaxX())), Math.max(0, Math.max(r.getMinY() - y, y - r.getMaxY())));
+                // The whole length of the arrow counts, not just the middle where the text is.
+                if (Slot.arrow(f)) {
+                    var a = f.pts.get(0);
+                    var b = f.pts.get(1);
+                    double side = (x - (a.x + b.x) / 2) * (r.getCenterX() - (a.x + b.x) / 2) + (y - (a.y + b.y) / 2) * (r.getCenterY() - (a.y + b.y) / 2);
+                    d = Math.min(d, Line2D.ptSegDist(a.x, a.y, b.x, b.y, x, y) + (side < 0 ? 0.5 : 0));
+                }
+                if (d < reach) {
+                    reach = d;
+                    best = new Note(f, s);
+                }
+            }
+        return best;
+    }
+
+    private void openNote() {
+        Note n = noteAt(mx, my);
+        if (n == null) {
+            host.tell("Click above or below an arrow");
+            return;
+        }
+        boolean there = !n.slot.raw(n.f).isEmpty() && n.slot.area(n.f, 0.4).contains(mx, my);
+        startText(n.f, n.slot);
+        if (there) caretAt(mx, my);
+    }
+
+    /** The arrow text tool; when it is clear which arrow is meant, typing can begin at once. */
+    void noteTool() {
+        setTool(Tool.NOTE);
+        List<Fig> all = page().figs.stream().filter(Slot::arrow).toList(), sel = all.stream().filter(f -> f.sel).toList();
+        List<Fig> straight = all.stream().filter(f -> f.kind == Fig.Kind.LINE).toList();
+        Fig f = sel.size() == 1 ? sel.get(0) : !sel.isEmpty() ? null : all.size() == 1 ? all.get(0) : straight.size() == 1 ? straight.get(0) : null;
+        if (f != null) startText(f, Slot.ABOVE);
+        else if (all.isEmpty() && page().figs.stream().allMatch(x -> Slot.notes(x).isEmpty())) host.tell("Draw an arrow first, its text goes above and below it");
+    }
+
     /** Opens the text of a figure for editing on the page. */
     void editText(Fig f) {
+        editText(f, null);
+    }
+
+    void editText(Fig f, Slot slot) {
         finishText();
         if (!page().figs.contains(f)) return;
-        startText(f);
+        startText(f, slot);
         editor.selectAll();
         SwingUtilities.invokeLater(() -> {
             if (editor == null) return;
             Window w = SwingUtilities.getWindowAncestor(this);
             if (w != null) w.toFront();
-            editor.requestFocusInWindow();
+            // The button may be in another window, so asking within this one is not enough.
+            editor.requestFocus();
         });
     }
 
     /** Puts the caret of a just opened text where the user clicked. */
     private void caretAt(double x, double y) {
         Fig f = editing;
-        Rectangle2D.Double r = f.frame();
-        Point2D p = AffineTransform.getRotateInstance(-f.angle, r.getCenterX(), r.getCenterY()).transform(new Point2D.Double(x, y), null);
+        double cx = editor.left() + editor.text().width / 2, cy = editor.top() + editor.text().height / 2, tilt = 0;
+        if (editor.slot != null) tilt = editor.slot.place(f, editor.text(), null).angle();
+        else if (f.angle != 0) {
+            tilt = f.angle;
+            cx = f.frame().getCenterX();
+            cy = f.frame().getCenterY();
+        }
+        Point2D p = AffineTransform.getRotateInstance(-tilt, cx, cy).transform(new Point2D.Double(x, y), null);
         editor.setCaretPosition(editor.text().index(p.getX() - editor.left(), p.getY() - editor.top()));
     }
 
@@ -1193,6 +1299,16 @@ final class Canvas extends JComponent {
         editor = null;
         editing = null;
         host.textEditing(null);
+        if (e.slot != null) {
+            if (page().figs.contains(f) && (!e.unchanged() || d.align != e.slot.align(f) || d.spacing != e.slot.spacing(f))) {
+                doc.checkpoint();
+                e.store(f);
+                changed();
+            }
+            requestFocusInWindow();
+            repaint();
+            return;
+        }
         boolean exists = page().figs.contains(f), blank = d.text.isBlank();
         if (exists ? !e.unchanged() || d.align != f.align || d.spacing != f.spacing : !blank) {
             doc.checkpoint();
@@ -1220,7 +1336,7 @@ final class Canvas extends JComponent {
             Rectangle v = getVisibleRect();
             Fig f = new Fig(Fig.Kind.TEXT, toMmX(v.getCenterX()), toMmY(v.getCenterY()), 0, 0);
             f.copyStyle(Fig.base, f.styleNames());
-            startText(f);
+            startText(f, null);
         }
         editor.replaceSelection(s);
         editor.requestFocusInWindow();
@@ -1241,6 +1357,7 @@ final class Canvas extends JComponent {
         int k = e.getKeyCode();
         if (k == KeyEvent.VK_TAB && !ctrl) {
             if (down && tool == Tool.CHAIN) chainFlip = !chainFlip;
+            else if (down && tool == Tool.ARC) arcFlip = !arcFlip;
             else mirror = !mirror;
             if (pending != null) mirrorPending();
             repaint();
@@ -1306,7 +1423,7 @@ final class Canvas extends JComponent {
     protected void paintComponent(Graphics g0) {
         Graphics2D g = (Graphics2D) g0.create();
         boolean dark = Settings.dark && Settings.darkPage;
-        Color paper = dark ? new Color(0x1F2226) : Color.WHITE, ink = ink();
+        Color paper = paper(), ink = ink();
         g.setColor(Settings.dark ? new Color(0x2B2E33) : new Color(0xCFD6DB));
         g.fillRect(0, 0, getWidth(), getHeight());
         g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
@@ -1356,6 +1473,10 @@ final class Canvas extends JComponent {
         g.dispose();
     }
 
+    private static Color paper() {
+        return Settings.dark && Settings.darkPage ? new Color(0x1F2226) : Color.WHITE;
+    }
+
     private static Color ink() {
         return Settings.dark && Settings.darkPage ? new Color(0xE8EAED) : Color.BLACK;
     }
@@ -1386,6 +1507,21 @@ final class Canvas extends JComponent {
         } else if (!down && mx > -1e3 && editor == null) {
             Atom h = atomAt(mx, my);
             Bond b = h == null ? bondAt(mx, my) : null;
+            Note n = tool == Tool.NOTE ? noteAt(mx, my) : null;
+            if (n != null) for (Slot s : Slot.notes(n.f)) {
+                Shape area = s.area(n.f, 0.6);
+                if (s.equals(n.slot)) {
+                    g.setColor(new Color(a.getRed(), a.getGreen(), a.getBlue(), 50));
+                    g.fill(area);
+                }
+                g.setColor(a);
+                g.setStroke(dash(hair * 1.2f));
+                g.draw(area);
+            }
+            if (tool == Tool.NOTE) {
+                h = null;
+                b = null;
+            }
             if (tool == Tool.TEMPLATE && template != null) {
                 Page p = template.preview(page(), mx, my, h, b, shift, mirror);
                 ghost.paint(g, p);

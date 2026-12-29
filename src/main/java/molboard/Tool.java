@@ -7,7 +7,7 @@ enum Tool {
     BOLD("Bold bond"), COORD("Coordinating bond"), HBOND("Hydrogen bond"),
     DASHED("Partial bond"), DELOC("Delocalised bond"), QUERY("Query bond for searching"),
     STEREO("Set R / S / none, E / Z"), SCISSORS("Fragment masses: click the bond to cut"), PAIR("Lone electron pairs"), FORMAT("Copy style from one object to others"), PASTE("Paste"),
-    PLUS("Reaction plus"), ARROW("Reaction arrow"), BRACKETS("Brackets"), MAP("Map reaction atoms"),
+    PLUS("Reaction plus"), ARROW("Reaction arrow"), NOTE("Text above and below an arrow"), BRACKETS("Brackets"), MAP("Map reaction atoms"),
     CHANGE("Change position of double bond / hydrogens / label"), SETH("Turn bond horizontal"), SETV("Turn bond vertical"),
     FLIPBOND("Flip on bond"), INSTANT("Pick up structure as template"), TEMPLATE("Template"),
     LABEL("Group label"), RGROUP("R group"), TEXT("Text"), CHARGE_UP("Increase charge"), CHARGE_DOWN("Decrease charge"), RADICAL("Radical"),

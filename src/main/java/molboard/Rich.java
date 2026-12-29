@@ -159,6 +159,12 @@ final class Rich {
         if (l.size() > 1 || l.get(0).mark.script != 0) f.spans = l;
     }
 
+    static List<Span> join(List<Span> l, Span more) {
+        List<Span> out = new ArrayList<>(l);
+        out.add(more);
+        return List.copyOf(out);
+    }
+
     List<Span> spans() {
         List<Span> l = new ArrayList<>();
         for (int i = 0, j; i < marks.length; i = j) {

@@ -320,6 +320,7 @@ class CanvasTest {
     void curvedArrows() throws Exception {
         c.setTool(Tool.ARC);
         for (double k : new double[]{0.15, -0.5, 0.9}) {
+            c.arcAuto = false;
             c.arcBend = k;
             c.arcHead = k < 0 ? Fig.Head.HALF : Fig.Head.END;
             drag(50, 50, 80, 60);

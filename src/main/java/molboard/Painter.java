@@ -105,6 +105,11 @@ final class Painter {
                 || a.bonds.size() == 1 && Look.of(a).terminal;
     }
 
+    /** Areas taken by the letters of an atom; empty for a bare corner. */
+    static List<Rectangle2D> letters(Atom a) {
+        return label(a).boxes;
+    }
+
     private static Label label(Atom a) {
         Label l = new Label();
         if (!visible(a)) return l;
@@ -430,9 +435,8 @@ final class Painter {
         var p = f.pts.get(0);
         while (f.pts.size() < 2) f.pts.add(new Point2D.Double());
         if (f.kind == Fig.Kind.TABLE) {
-            double[][] m = tableSize(f);
-            double w = Arrays.stream(m[0]).sum(), h = Arrays.stream(m[1]).sum();
-            f.pts.get(1).setLocation(Math.max(p.x + w, f.pts.get(1).x), Math.max(p.y + h, f.pts.get(1).y));
+            var m = new Slot.Grid(f);
+            f.pts.get(1).setLocation(Math.max(p.x + m.width(), f.pts.get(1).x), Math.max(p.y + m.height(), f.pts.get(1).y));
             return;
         }
         if (f.kind != Fig.Kind.TEXT) return;
@@ -450,28 +454,6 @@ final class Painter {
             for (int k = 0; k < n; k++) c[i][k] = k < r.length ? r[k] : "";
         }
         return c;
-    }
-
-    /** Smallest column widths and row heights. */
-    private static double[][] tableSize(Fig f) {
-        String[][] c = cells(f);
-        double[] w = new double[c[0].length], h = new double[c.length];
-        Arrays.fill(w, f.fontSize * 2);
-        Arrays.fill(h, f.fontSize * 1.7);
-        for (int i = 0; i < c.length; i++)
-            for (int k = 0; k < w.length; k++)
-                w[k] = Math.max(w[k], Text.width(c[i][k], f.fontSize, f.family, style(f) | (i == 0 && f.header ? Font.BOLD : 0), f.formula) + f.fontSize);
-        return new double[][]{w, h};
-    }
-
-    /** One line of text with its decoration, aligned inside [x, x + w]; y is the baseline. */
-    private static void textLine(Graphics2D g, Fig f, String s, double x, double w, double y, int style) {
-        double tw = Text.width(s, f.fontSize, f.family, style, f.formula);
-        x += f.align == 1 ? (w - tw) / 2 : f.align == 2 ? w - tw : 0;
-        g.fill(Text.at(s, x, y, f.fontSize, f.family, style, f.formula));
-        double t = f.fontSize * 0.05;
-        if (f.underline) g.fill(new Rectangle2D.Double(x, y + f.fontSize * 0.1, tw, t));
-        if (f.strike) g.fill(new Rectangle2D.Double(x, y - f.fontSize * 0.28, tw, t));
     }
 
     /** Unpacked pictures, shared by all copies of an object in the undo history. */
@@ -523,6 +505,7 @@ final class Painter {
     private void paintFig(Graphics2D g0, Fig f) {
         Graphics2D g = (Graphics2D) g0.create();
         Color line = fade(f.stroke != null ? f.stroke : ink, f.opacity);
+        Slot.Grid grid = null;
         if (f.shadow && f.boxLike() && f.kind != Fig.Kind.TEXT && f.kind != Fig.Kind.PLUS && f.kind != Fig.Kind.BRACKETS) {
             g.setColor(new Color(0, 0, 0, 60));
             g.fill(AffineTransform.getTranslateInstance(1, 1).createTransformedShape(f.path()));
@@ -549,25 +532,19 @@ final class Painter {
             }
             case TABLE -> {
                 fill(g, f, r);
-                double[][] m = tableSize(f);
-                double kx = r.width / Arrays.stream(m[0]).sum(), ky = r.height / Arrays.stream(m[1]).sum(), pad = f.fontSize * 0.5;
-                String[][] c = cells(f);
+                var m = grid = new Slot.Grid(f);
                 g.setColor(line);
-                double y = r.y;
-                for (int i = 0; i < c.length; i++) {
-                    double x = r.x, h = m[1][i] * ky;
-                    if (i > 0) g.draw(new Line2D.Double(r.x, y, r.x + r.width, y));
-                    for (int k = 0; k < c[i].length; k++) {
-                        double w = m[0][k] * kx;
-                        textLine(g, f, c[i][k], x + pad, w - 2 * pad, y + h / 2 + f.fontSize * Text.CAP / 2, style(f) | (i == 0 && f.header ? Font.BOLD : 0));
-                        x += w;
-                        if (i == 0 && k + 1 < c[i].length) g.draw(new Line2D.Double(x, r.y, x, r.y + r.height));
-                    }
-                    y += h;
+                for (int i = 1; i < m.h.length; i++) {
+                    double y = m.cell(f, i, 0).y;
+                    g.draw(new Line2D.Double(r.x, y, r.x + r.width, y));
                 }
-                if (f.header && c.length > 1) {
+                for (int k = 1; k < m.w.length; k++) {
+                    double x = m.cell(f, 0, k).x;
+                    g.draw(new Line2D.Double(x, r.y, x, r.y + r.height));
+                }
+                if (f.header && m.h.length > 1) {
                     g.setStroke(new BasicStroke((float) f.width * 2.2f));
-                    g.draw(new Line2D.Double(r.x, r.y + m[1][0] * ky, r.x + r.width, r.y + m[1][0] * ky));
+                    g.draw(new Line2D.Double(r.x, m.cell(f, 1, 0).y, r.x + r.width, m.cell(f, 1, 0).y));
                     g.setStroke(new BasicStroke((float) f.width));
                 }
                 g.draw(r);
@@ -620,10 +597,6 @@ final class Painter {
                     }
                     g.draw(p);
                 }
-                if (!f.text.isEmpty())
-                    g.fill(Text.at(f.text, r.x + r.width + 0.8, r.y + r.height + 0.8, f.fontSize * 0.8, f.family, style(f), false));
-                if (!f.above.isEmpty())
-                    g.fill(Text.at(f.above, r.x + r.width + 0.8, r.y + f.fontSize * 0.4, f.fontSize * 0.8, f.family, style(f), false));
             }
             case IMAGE -> {
                 if (f.decoded == null && f.image != null) f.decoded = picture(f.image);
@@ -643,9 +616,22 @@ final class Painter {
                 g.setColor(line);
                 if (f.head == Fig.Head.NONE || f.boxLike() || f.kind == Fig.Kind.POLYGON) g.draw(s);
                 else paintArrow(g, f, s);
-                if (!f.boxLike()) paintConditions(g, f);
             }
         }
+        g.dispose();
+        if (grid != null)
+            for (int i = 0; i < grid.h.length; i++) for (int k = 0; k < grid.w.length; k++) paintSlot(g0, f, Slot.cell(i, k), grid.text[i][k], grid);
+        else for (Slot s : Slot.notes(f)) if (!s.raw(f).isEmpty()) paintSlot(g0, f, s, s.rich(f), null);
+    }
+
+    private void paintSlot(Graphics2D g0, Fig f, Slot s, Rich text, Slot.Grid grid) {
+        if (text.text.isEmpty() || s.equals(f.hidden)) return;
+        Rich.Layout l = s.layout(f, text);
+        Slot.Place p = s.place(f, l, grid);
+        Graphics2D g = (Graphics2D) g0.create();
+        g.translate(p.x(), p.y());
+        g.rotate(p.angle());
+        l.paint(g, -l.width / 2, -l.height / 2, c -> fade(c != null ? c : ink, f.opacity));
         g.dispose();
     }
 
@@ -746,23 +732,6 @@ final class Painter {
         return p;
     }
 
-    private void paintConditions(Graphics2D g0, Fig f) {
-        if (f.above.isEmpty() && f.below.isEmpty() || f.pts.size() < 2) return;
-        Graphics2D g = (Graphics2D) g0.create();
-        var a = f.pts.get(0);
-        var b = f.pts.get(1);
-        double t = Math.atan2(b.y - a.y, b.x - a.x), fs = f.fontSize * 0.8, gap = f.head == Fig.Head.NONE ? 0.8 : 1.6;
-        if (Math.cos(t) < -1e-6) t += Math.PI;
-        g.translate((a.x + b.x) / 2, (a.y + b.y) / 2);
-        g.rotate(t);
-        String[] up = f.above.split("\n"), down = f.below.split("\n");
-        for (int i = 0; i < up.length; i++)
-            g.fill(Text.at(up[i], -Text.width(up[i], fs, f.family, style(f), true) / 2, -gap - fs * 0.2 - (up.length - 1 - i) * fs * 1.2, fs, f.family, style(f), true));
-        for (int i = 0; i < down.length; i++)
-            g.fill(Text.at(down[i], -Text.width(down[i], fs, f.family, style(f), true) / 2, gap + fs * 0.85 + i * fs * 1.2, fs, f.family, style(f), true));
-        g.dispose();
-    }
-
     private void paintSelection(Graphics2D g, Page p) {
         g.setColor(new Color(ACCENT.getRed(), ACCENT.getGreen(), ACCENT.getBlue(), 70));
         g.setStroke(new BasicStroke(1.5f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
@@ -778,16 +747,7 @@ final class Painter {
         p.place();
         for (Atom a : p.atoms) for (Shape s : label(a).glyphs) if (!s.getBounds2D().isEmpty()) r = r.createUnion(s.getBounds2D());
         for (Fig f : p.figs) {
-            if (!f.above.isEmpty() || !f.below.isEmpty()) {
-                var b = f.bounds();
-                int n = Math.max(f.above.split("\n").length, f.below.split("\n").length);
-                double w = 0, h = n * f.fontSize + 2;
-                for (String s : (f.above + "\n" + f.below).split("\n")) w = Math.max(w, Text.width(s, f.fontSize * 0.8, 0, true));
-                w = Math.max(b.getWidth(), w);
-                r = r.createUnion(new Rectangle2D.Double(b.getCenterX() - w / 2, b.getMinY() - h, w, b.getHeight() + 2 * h));
-            }
-            if (f.kind == Fig.Kind.BRACKETS && !f.text.isEmpty())
-                r = r.createUnion(new Rectangle2D.Double(f.bounds().getMaxX(), f.bounds().getMaxY() - 2, 2 + f.text.length() * f.fontSize * 0.6, 4));
+            for (Slot q : Slot.notes(f)) if (!q.raw(f).isEmpty()) r = r.createUnion(q.area(f, 0.5).getBounds2D());
         }
         return new Rectangle2D.Double(r.getX() - 1.5, r.getY() - 1.5, r.getWidth() + 3, r.getHeight() + 3);
     }

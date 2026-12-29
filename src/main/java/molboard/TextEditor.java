@@ -26,15 +26,25 @@ final class TextEditor extends JTextPane {
 
     /** The figure as it will be; its text is stored only by {@link #result()}. */
     private final Fig draft;
+    /** The object the text belongs to and its place there; null for a text of its own. */
+    private final Fig owner;
+    final Slot slot;
+    /** Colour put under a tilted text, which is edited straight and would run over its object. */
+    private final Color ground;
+    private Slot.Place place;
     private final Rich original;
     private final double zoom;
     private final Color ink;
     /** Called when the text needs another size, and when the toolbar should show something else. */
     Runnable resized = () -> { }, changed = () -> { }, finish = () -> { };
+    /** Goes to the next text of the same object: so many places on, or rows down. */
+    java.util.function.BiConsumer<Integer, Integer> move = (on, down) -> { };
     /** Part of a pixel by which the text is off the corner of this component. */
     double offX, offY;
 
     private Rich.Mark input;
+    /** The index for the next letter was asked for with a button or a key. */
+    private boolean chosen;
     private Rich.Layout layout;
     /** Loading does not count as editing; typed says that the last word was just written; typing that it is being written. */
     private boolean loading, typed, typing;
@@ -45,12 +55,15 @@ final class TextEditor extends JTextPane {
     private String lastKind = "";
     private int lastDot = -1;
 
-    TextEditor(Fig f, double zoom, Color ink) {
-        draft = f.copy();
-        original = Rich.of(f);
+    TextEditor(Fig f, Slot slot, double zoom, Color ink, Color paper) {
+        this.slot = slot;
+        owner = slot == null ? null : f;
+        draft = slot == null ? f.copy() : slot.figure(f);
+        original = Rich.of(draft);
+        ground = slot == null || Math.abs(slot.place(f, slot.layout(f, slot.rich(f)), null).angle()) < 0.02 ? null : paper;
         this.zoom = zoom;
         this.ink = ink;
-        input = Rich.Mark.of(f);
+        input = Rich.Mark.of(draft);
         setOpaque(false);
         setMargin(new Insets(0, 0, 0, 0));
         setBorder(BorderFactory.createEmptyBorder(EDGE, EDGE, EDGE, EDGE));
@@ -69,7 +82,9 @@ final class TextEditor extends JTextPane {
                 lastKind = "";
                 typed = false;
             }
+            boolean keep = typing && chosen;
             pickInput();
+            chosen = keep;
             changed.run();
         });
         addMouseListener(new MouseAdapter() {
@@ -161,6 +176,24 @@ final class TextEditor extends JTextPane {
         return rich().equals(original);
     }
 
+    private boolean cell() {
+        return slot != null && slot.part() == Slot.Part.CELL;
+    }
+
+    /** The object with the text as it is now. */
+    private Fig live() {
+        Fig f = owner.copy();
+        slot.store(f, rich(), draft.align, draft.spacing);
+        if (f.kind == Fig.Kind.TABLE) Painter.fitText(f);
+        return f;
+    }
+
+    /** Puts the edited text back to its object. */
+    void store(Fig f) {
+        slot.store(f, rich(), draft.align, draft.spacing);
+        if (f.kind == Fig.Kind.TABLE) Painter.fitText(f);
+    }
+
     /** The edited figure. */
     Fig result() {
         if (typed) smart();
@@ -194,8 +227,9 @@ final class TextEditor extends JTextPane {
     public void replaceSelection(String s) {
         if (draft == null || s == null || s.isEmpty() && getSelectionStart() == getSelectionEnd()) return;
         boolean space = s.equals(" ") || s.equals("\n") || s.equals("\t");
-        // An index ends with the word.
-        if (space && input.script() != 0) input = input.script(0);
+        // An index ends with the word, and one that nobody asked for with the first letter.
+        if (input.script() != 0 && (space || !chosen && s.length() == 1 && !Character.isDigit(s.charAt(0)) && (input.script() == 1 || "+-−".indexOf(s.charAt(0)) < 0))) input = input.script(0);
+        if (space) chosen = false;
         if (getSelectionStart() != getSelectionEnd() || space || s.length() != 1) lastKind = "";
         getInputAttributes().addAttribute(MARK, input);
         typing = true;
@@ -207,10 +241,27 @@ final class TextEditor extends JTextPane {
         } else {
             typed = !s.isEmpty();
             if (s.endsWith("}")) closeBrace();
+            else if (s.length() == 1 && Character.isDigit(s.charAt(0))) lower();
         }
         lastDot = getCaretPosition();
         // Setting the indices is a step of its own.
         lastKind = undo.size() == steps ? "type" : "";
+    }
+
+    /** At an arrow a number goes down as soon as it is typed behind a letter or a bracket. */
+    private void lower() {
+        int at = getCaretPosition() - 1;
+        if (slot == null || !Slot.arrow(owner) || !Settings.smartText || chosen || at < 1 || input.script() != 0) return;
+        String s = all();
+        char p = s.charAt(at - 1);
+        if (!Character.isLetter(p) && p != ')' && p != ']') return;
+        // pH7 and step2 are not formulas.
+        if (s.substring(0, at).matches("(?s)(.*[^\\p{L}])?(pH|pD|\\p{L}?\\p{Ll}{3,})")) return;
+        remember("smart");
+        doc().setCharacterAttributes(at, 1, attributes(rich().marks[at].script(1)), true);
+        pickInput();
+        invalidateText();
+        changed.run();
     }
 
     /** H_{2} and x^{2} turn into indices as soon as the bracket is closed. */
@@ -245,7 +296,8 @@ final class TextEditor extends JTextPane {
         int a = line + f.start(), b = line + f.end();
         Rich old = rich().part(a, b);
         // Indices set by hand have the last word.
-        for (Rich.Mark m : old.marks) if (m.script() != 0) return false;
+        for (int i = 0; i < old.marks.length; i++)
+            if (old.marks[i].script() != 0 && !(slot != null && old.marks[i].script() == 1 && Character.isDigit(old.text.charAt(i)))) return false;
         if (old.marks.length == 0) return false;
         Rich.Mark[] k = new Rich.Mark[f.text().length()];
         for (int i = 0; i < k.length; i++) k[i] = old.marks[Math.min(i, old.marks.length - 1)].script(f.script()[i]);
@@ -260,6 +312,7 @@ final class TextEditor extends JTextPane {
 
     /** Style for the next typed character. */
     private void pickInput() {
+        chosen = false;
         Rich r = rich();
         int a = getSelectionStart(), n = r.text.length();
         if (n == 0) return;
@@ -342,6 +395,7 @@ final class TextEditor extends JTextPane {
         if (getSelectionStart() < getSelectionEnd()) format(m -> m.script(v));
         else {
             input = input.script(v);
+            chosen = v != 0;
             typed = false;
             lastKind = "";
             repaint();
@@ -467,7 +521,8 @@ final class TextEditor extends JTextPane {
         @Override
         public void replace(FilterBypass b, int at, int n, String s, AttributeSet a) throws BadLocationException {
             if (n > 0 || s != null && !s.isEmpty()) remember("type");
-            b.replace(at, n, s, a);
+            // A cell has just one line.
+            b.replace(at, n, cell() && s != null ? s.replace('\n', ' ').replace('\t', ' ') : s, a);
         }
 
         @Override
@@ -504,6 +559,11 @@ final class TextEditor extends JTextPane {
         key("ctrl Y, ctrl shift Z", "mb-redo", this::redo);
         key("ctrl shift V", "mb-plain", () -> paste(true));
         key("ESCAPE, ctrl ENTER", "mb-finish", () -> finish.run());
+        if (slot != null) {
+            key("TAB", "mb-next", () -> move.accept(1, 0));
+            key("shift TAB", "mb-previous", () -> move.accept(-1, 0));
+        }
+        if (cell()) key("ENTER", "mb-down", () -> move.accept(0, 1));
     }
 
     private void paste(boolean plain) {
@@ -583,6 +643,7 @@ final class TextEditor extends JTextPane {
 
     private void invalidateText() {
         layout = null;
+        place = null;
         if (resized != null) resized.run();
         repaint();
     }
@@ -591,18 +652,26 @@ final class TextEditor extends JTextPane {
     Rich.Layout text() {
         if (layout == null) {
             double box = draft.kind == Fig.Kind.CALLOUT ? Math.max(draft.fontSize, draft.frame().width - 2 * draft.fontSize * Painter.CALLOUT_PAD) : 0;
-            layout = rich().layout(box > 0 ? box : draft.wrap, box, draft.align, draft.spacing, input);
+            Rich r = slot == null ? rich() : slot.shown(owner, rich());
+            layout = r.layout(box > 0 ? box : draft.wrap, box, draft.align, draft.spacing, input);
         }
         return layout;
     }
 
+    private Slot.Place place() {
+        if (place == null) place = slot.place(cell() ? live() : owner, text(), null);
+        return place;
+    }
+
     /** Where the text begins on the page. */
     double left() {
+        if (slot != null) return place().x() - text().width / 2;
         Rectangle2D.Double r = draft.frame();
         return draft.kind == Fig.Kind.CALLOUT ? r.x + draft.fontSize * Painter.CALLOUT_PAD : r.x;
     }
 
     double top() {
+        if (slot != null) return place().y() - text().height / 2;
         Rectangle2D.Double r = draft.frame();
         return draft.kind == Fig.Kind.CALLOUT ? r.getCenterY() - text().height / 2 : r.y;
     }
@@ -614,6 +683,12 @@ final class TextEditor extends JTextPane {
 
     /** The figure without its text, drawn under the editor: a frame, a background, a callout. */
     Fig shell() {
+        if (slot != null) {
+            Fig f = live();
+            f.hidden = slot;
+            f.sel = false;
+            return f;
+        }
         Fig s = draft.copy();
         s.text = "";
         s.spans = java.util.List.of();
@@ -638,6 +713,10 @@ final class TextEditor extends JTextPane {
 
     @Override
     protected void paintComponent(Graphics g) {
+        if (ground != null) {
+            g.setColor(ground);
+            g.fillRect(0, 0, getWidth(), getHeight());
+        }
         super.paintComponent(g);
         g.setColor(Painter.ACCENT);
         g.drawRect(0, 0, getWidth() - 1, getHeight() - 1);

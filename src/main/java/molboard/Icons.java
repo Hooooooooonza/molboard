@@ -108,6 +108,7 @@ final class Icons {
                 case "HBOND" -> p.wide(2.4).dash().line(4, 20, 20, 4);
                 case "PLUS" -> p.wide(2.6).line(12, 4, 12, 20).line(4, 12, 20, 12);
                 case "ARROW", "arrow-END" -> p.line(2, 12, 17, 12).fill(22, 12, 14, 8, 16, 12, 14, 16);
+                case "NOTE" -> p.line(2, 12, 18, 12).fill(23, 12, 15.5, 8.5, 17, 12, 15.5, 15.5).hot().fill(Text.centred("abc", 10.5, 5, 9.5, Font.BOLD, false)).fill(Text.centred("abc", 10.5, 18.5, 9.5, Font.BOLD, false));
                 case "arrow-NONE", "LINE" -> p.line(3, 19, 21, 5);
                 case "arrow-BOTH" -> p.line(6, 12, 18, 12).fill(22, 12, 15, 8.5, 15, 15.5).fill(2, 12, 9, 8.5, 9, 15.5);
                 case "arrow-EQUILIBRIUM" -> p.line(2, 10, 21, 10).line(16, 6, 21, 10).line(3, 14, 22, 14).line(3, 14, 8, 18);

@@ -27,6 +27,19 @@ Po změně zdrojového kódu spusťte `mvn package`, spouštěcí skripty samy z
 Tlačítka s malým trojúhelníkem mají další volby. Otevře je pravé tlačítko myši nebo klik na trojúhelník: indexy R skupin,
 zaoblení a zakončení oblých šipek, tloušťka a čárkování čar, začátek číslování. Hotový objekt upravíte dvojklikem (vlastnosti).
 
+Oblé šipky mechanismů si stranu, na kterou se prohnou, vybírají samy tak, aby nevedly přes atomy, vazby a texty. Tab při tažení
+stranu otočí. V nabídce tlačítka jde místo „Choose the side automatically“ zvolit napevno vlevo nebo vpravo.
+
+### Text nad a pod šipkou
+
+Tlačítko se šipkou mezi dvěma nápisy na horním panelu otevře textový editor rovnou nad šipkou. Je-li šipek víc, vyberte jednu předem,
+nebo pak klikněte nad či pod tu, kterou chcete. Tab přejde na druhou stranu šipky, Esc nebo klik jinam psaní ukončí.
+Čísla ve vzorcích (H2SO4, K2CO3) jdou dolů hned při psaní; Ctrl+Z vrátí číslo zpět na řádek. Části textu mohou mít vlastní písmo,
+velikost, barvu i indexy. Hotový text znovu otevře dvojklik na něj.
+
+Stejně se dvojklikem upravují indexy u závorek a buňky tabulek. V tabulce Tab přejde na další buňku (za poslední přidá řádek)
+a Enter o řádek níž.
+
 ### Psaní textu
 
 Nástroj **T**: klik a piš, nebo tažením vyznač rámeček, ve kterém se budou řádky zalamovat. Hotový text se otevře dvojklikem.

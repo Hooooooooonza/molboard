@@ -12,6 +12,8 @@ A free editor of chemical structures for Windows and Linux, written in Java. The
 - Pasting that hangs on the cursor and joins the molecule it is put on
 - Reaction arrows, orbitals, tables, pictures, text and shapes on several pages
 - Text editor right on the page: fonts, sizes, colours and indices for any part of the text; H2O, SO4^2- or 13C NMR get their indices while typing
+- Text above and below reaction arrows, in tables and at brackets with the same text editor
+- Curved mechanism arrows that choose the side with free space, or bend where you say
 - Styles for every atom, bond and object, including two for articles
 - Formula, masses, names, InChI, SMILES, R/S and E/Z, tautomers, stereoisomers, structure check
 - Reaction calculator: balances the equation and works out amounts

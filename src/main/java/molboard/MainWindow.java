@@ -162,7 +162,8 @@ final class MainWindow extends JFrame implements Canvas.Host {
     private void run(Runnable r) {
         canvas.finishText();
         r.run();
-        canvas.requestFocusInWindow();
+        // Some actions open a text for typing.
+        if (canvas.textEditor() == null) canvas.requestFocusInWindow();
     }
 
     private JToggleButton tool(JToolBar bar, Tool t) {
@@ -207,11 +208,21 @@ final class MainWindow extends JFrame implements Canvas.Host {
             double sign = Math.signum(canvas.arcBend);
             for (int i = 0; i < k.length; i++) {
                 double v = k[i];
-                choice(m, bend, names[i], null, Math.abs(Math.abs(canvas.arcBend) - v) < 1e-6, () -> bend(v * sign));
+                choice(m, bend, names[i], null, Math.abs(Math.abs(canvas.arcBend) - v) < 1e-6, () -> bend(v * sign, false));
             }
             m.addSeparator();
-            choice(m, side, "Bend to the left", null, sign > 0, () -> bend(Math.abs(canvas.arcBend)));
-            choice(m, side, "Bend to the right", null, sign < 0, () -> bend(-Math.abs(canvas.arcBend)));
+            choice(m, side, "Choose the side automatically", null, canvas.arcAuto, () -> {
+                canvas.arcAuto = true;
+                bend(Math.abs(canvas.arcBend), true);
+            });
+            choice(m, side, "Bend to the left", null, !canvas.arcAuto && sign > 0, () -> {
+                canvas.arcAuto = false;
+                bend(Math.abs(canvas.arcBend), true);
+            });
+            choice(m, side, "Bend to the right", null, !canvas.arcAuto && sign < 0, () -> {
+                canvas.arcAuto = false;
+                bend(-Math.abs(canvas.arcBend), true);
+            });
             m.addSeparator();
             String[] ends = {"Electron pair", "Single electron", "Both ends", "No arrow head"};
             Fig.Head[] h = {Fig.Head.END, Fig.Head.HALF, Fig.Head.BOTH, Fig.Head.NONE};
@@ -227,9 +238,10 @@ final class MainWindow extends JFrame implements Canvas.Host {
         options(b, m);
     }
 
-    private void bend(double v) {
+    /** Sets the height of curved arrows; selected ones keep their side unless a side was chosen. */
+    private void bend(double v, boolean side) {
         canvas.arcBend = v;
-        changeArcs(f -> f.setBend(v));
+        changeArcs(f -> f.setBend(!side ? Math.copySign(v, f.bend()) : canvas.arcAuto ? v * Ops.bendSide(canvas.page(), f, v, 0) : v));
         canvas.setTool(Tool.ARC);
     }
 
@@ -414,6 +426,7 @@ final class MainWindow extends JFrame implements Canvas.Host {
         b.addSeparator();
         tool(b, Tool.PLUS);
         arrowTool(b);
+        noteTool(b);
         arcTool(b);
         tool(b, Tool.MAP);
         action(b, "scales", "Reaction calculator (Ctrl+Shift+Q)", this::reactionCalculator);
@@ -533,6 +546,13 @@ final class MainWindow extends JFrame implements Canvas.Host {
         drop(b, "Arrow type", m);
     }
 
+    private void noteTool(JToolBar b) {
+        JToggleButton t = style(new JToggleButton(Icons.get("NOTE")), "Text above and below an arrow, with the text editor");
+        t.addActionListener(e -> run(canvas::noteTool));
+        toolButtons.computeIfAbsent(Tool.NOTE, k -> new ArrayList<>()).add(t);
+        b.add(t);
+    }
+
     private void bracketTool(JToolBar b) {
         tool(b, Tool.BRACKETS);
         JPopupMenu m = new JPopupMenu();
@@ -571,6 +591,8 @@ final class MainWindow extends JFrame implements Canvas.Host {
         action(b, "distribute-v", "Equal vertical gaps", () -> distribute(false));
         b.addSeparator();
         action(b, "group", "Group / ungroup (Ctrl+G)", this::group);
+        b.addSeparator();
+        noteTool(b);
         action(b, "rot90", "Rotate by 90°", () -> canvas.edit(() -> Ops.rotate(canvas.page(), Math.PI / 2, canvas.page().hasSelection())));
     }
 
@@ -894,6 +916,7 @@ final class MainWindow extends JFrame implements Canvas.Host {
 
         JMenu ob = menu(b, "Object", 'b');
         item(ob, "Properties", "ctrl shift O", this::showProperties);
+        item(ob, "Text above and below Arrow", null, canvas::noteTool);
         item(ob, "Copy Style to Others", null, () -> canvas.setTool(Tool.FORMAT));
         ob.addSeparator();
         item(ob, "Group / Ungroup", "ctrl G", this::group);
@@ -993,7 +1016,9 @@ final class MainWindow extends JFrame implements Canvas.Host {
         if (start || e == null) {
             editingText = e != null;
             ((CardLayout) second.getLayout()).show(second, start ? "text" : canvas.drawMode ? "draw" : "structure");
-            hint.setText(start ? "Ctrl+↓ subscript, Ctrl+↑ superscript, Ctrl+B bold. Select a part to change just that; Esc or a click outside ends" : hintFor(canvas.tool));
+            hint.setText(start && e.slot != null && e.slot.part() == Slot.Part.CELL ? "Tab goes to the next cell, after the last one it adds a row. Enter goes down, Esc ends"
+                    : start && e.slot != null ? "Tab goes to the other text. Numbers in formulas go down by themselves, Ctrl+Z takes it back; Esc or a click outside ends"
+                    : start ? "Ctrl+↓ subscript, Ctrl+↑ superscript, Ctrl+B bold. Select a part to change just that; Esc or a click outside ends" : hintFor(canvas.tool));
         }
     }
 
@@ -1024,7 +1049,8 @@ final class MainWindow extends JFrame implements Canvas.Host {
             case TEMPLATE -> "Click an atom to attach, Shift+click to replace it, a bond to fuse, Tab to mirror. Right click ends";
             case INSTANT -> "Click an atom or bond of the structure to pick it up";
             case CHANGE -> "Click a double bond, hydrogens or a label to move it; a single bond to bring it to front";
-            case ARC -> "Drag from start to end. Right click the button for curvature and ending; the same can be set in the properties";
+            case ARC -> "Drag from start to end. " + (canvas.arcAuto ? "The side is chosen by the free space, Tab turns it over" : "Tab turns it over") + ". Right click the button for curvature, side and ending";
+            case NOTE -> "Click above or below an arrow and type; Tab goes to the other side. Works at brackets too";
             case RGROUP -> "Click an atom to replace it with " + (canvas.autoR ? "R1, R2, R3…" : canvas.rGroup) + ". Right click the button for indices";
             case MAP -> "Drag from a reactant atom to the matching product atom; click clears";
             case DASHED, DELOC -> "Click an atom to add the bond, click a bond to change it. Right click the button for other kinds";
@@ -1038,7 +1064,7 @@ final class MainWindow extends JFrame implements Canvas.Host {
             case TABLE -> "Drag to outline the table";
             case CALLOUT -> "Drag the box and type. Move the tip with Edit nodes";
             case CURVE, POLYLINE, POLYGON -> "Click to add points, double-click or right click to finish";
-            case ARROW -> "Drag or click to place. Add conditions in the properties (double-click with Select)";
+            case ARROW -> "Drag or click to place. The next button adds the text above and below it";
             case UP, DOWN, WAVY, BOLD, COORD, HBOND -> "Click an atom to add the bond, click a bond to change it, again to turn it round";
             default -> t.title;
         };
@@ -2184,7 +2210,9 @@ final class MainWindow extends JFrame implements Canvas.Host {
                   Esc                       finish
                   H2O, SO4^2-, Ca2+, 13C NMR, pKa, ->    get their indices and arrows while typing;
                                             Ctrl + Z takes them back
-                  _{lower}, ^{upper}        work everywhere, also in tables and above arrows""");
+                  _{lower}, ^{upper}        work everywhere
+                  Arrow text button         text above and below an arrow, Tab goes to the other one;
+                                            double click a text at an arrow, at brackets or in a table to edit it""");
         t.setEditable(false);
         t.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 12));
         JOptionPane.showMessageDialog(this, new JScrollPane(t), "Mouse and Keyboard", JOptionPane.PLAIN_MESSAGE);

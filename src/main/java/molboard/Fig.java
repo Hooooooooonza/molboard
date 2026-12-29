@@ -31,6 +31,12 @@ final class Fig {
     String above = "", below = "";
     /** Parts of the text that look different; empty when all of it looks like the figure says. */
     List<Rich.Span> spans = List.of();
+    /** The same for the texts above and below, and how these are aligned and spaced. */
+    List<Rich.Span> aboveSpans = List.of(), belowSpans = List.of();
+    int noteAlign = 1;
+    double noteSpacing = 1.2;
+    /** The text that is being edited and not to be drawn. */
+    transient Slot hidden;
     /** Width at which the lines of a text are broken; 0 for no limit. */
     double wrap;
     double fontSize = 4.2;
@@ -91,13 +97,18 @@ final class Fig {
 
     /** Gives the whole text the named properties of the figure, also where parts of it had their own. */
     void restyle(java.util.Collection<String> names) {
-        if (spans.isEmpty()) return;
-        spans = spans.stream().map(s -> {
+        spans = restyle(spans, names, kind == Kind.BRACKETS ? Slot.SMALL : 1);
+        aboveSpans = restyle(aboveSpans, names, Slot.SMALL);
+        belowSpans = restyle(belowSpans, names, Slot.SMALL);
+    }
+
+    private List<Rich.Span> restyle(List<Rich.Span> l, java.util.Collection<String> names, double scale) {
+        return l.isEmpty() ? l : l.stream().map(s -> {
             Rich.Mark m = s.mark();
             for (String n : names)
                 m = switch (n) {
                     case "family" -> m.family(family);
-                    case "fontSize" -> m.size(fontSize);
+                    case "fontSize" -> m.size(fontSize * scale);
                     case "bold" -> m.bold(bold);
                     case "italic" -> m.italic(italic);
                     case "underline" -> m.underline(underline);
@@ -195,6 +206,10 @@ final class Fig {
         f.spans = spans;
         f.wrap = wrap;
         f.above = above;
+        f.aboveSpans = aboveSpans;
+        f.belowSpans = belowSpans;
+        f.noteAlign = noteAlign;
+        f.noteSpacing = noteSpacing;
         f.below = below;
         f.fontSize = fontSize;
         f.bold = bold;

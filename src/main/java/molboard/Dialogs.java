@@ -492,7 +492,7 @@ final class Dialogs {
             }
         }
         canvas.edit(() -> {
-            f.text = o.toString();
+            Rich.retext(f, o.toString());
             f.header = head.isSelected();
             // Shrink to the contents again; a larger frame can be dragged by its handles.
             f.pts.get(1).setLocation(f.pts.get(0));

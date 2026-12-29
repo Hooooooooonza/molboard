@@ -1,6 +1,8 @@
 package molboard;
 
 import java.awt.geom.AffineTransform;
+import java.awt.geom.Line2D;
+import java.awt.geom.Rectangle2D;
 import java.util.*;
 
 /** Editing operations on a page. None of them records undo information. */
@@ -504,6 +506,70 @@ final class Ops {
         f.above = link;
         p.figs.add(f);
         return f;
+    }
+
+    /**
+     * The side to which a curved arrow of the given height should bend: 1 left, -1 right, seen from its start.
+     * It keeps clear of letters, bonds, texts and other arrows and goes around a molecule rather than through it.
+     * The side chosen before stays unless the other one is clearly better, so that it does not flicker while drawing.
+     */
+    static int bendSide(Page p, Fig arrow, double height, int before) {
+        double left = crowd(p, arrow, height), right = crowd(p, arrow, -height);
+        if (before != 0 && Math.abs(left - right) < 0.02) return before;
+        if (Math.abs(left - right) > 1e-3) return left < right ? 1 : -1;
+        // Nothing decides: arrows look best bulging upwards.
+        double dx = arrow.pts.get(1).x - arrow.pts.get(0).x;
+        return dx >= -1e-9 ? 1 : -1;
+    }
+
+    /** How much there is along an arrow with the given bend. */
+    private static double crowd(Page p, Fig arrow, double bend) {
+        Fig f = new Fig(Fig.Kind.ARC, arrow.pts.get(0).x, arrow.pts.get(0).y, arrow.pts.get(1).x, arrow.pts.get(1).y);
+        f.setBend(bend);
+        double unit = Look.base.bond, sum = 0;
+        var box = f.bounds();
+        box = new Rectangle2D.Double(box.getX() - 5 * unit, box.getY() - 5 * unit, box.getWidth() + 10 * unit, box.getHeight() + 10 * unit);
+        List<Atom> atoms = new ArrayList<>();
+        for (Atom a : p.atoms) if (a.group == null && box.contains(a.x, a.y)) atoms.add(a);
+        List<Rectangle2D> filled = new ArrayList<>();
+        for (Atom a : atoms) filled.addAll(Painter.letters(a));
+        List<double[]> lines = new ArrayList<>();
+        for (Bond b : p.bonds) if (box.contains(b.a.x, b.a.y) || box.contains(b.b.x, b.b.y)) lines.add(new double[]{b.a.x, b.a.y, b.b.x, b.b.y});
+        for (Fig o : p.figs) {
+            if (o == arrow || o.kind == Fig.Kind.RECT || o.kind == Fig.Kind.ROUNDRECT || o.kind == Fig.Kind.BRACKETS || !o.bounds().intersects(box) && !Slot.arrow(o)) continue;
+            for (Slot s : Slot.notes(o)) if (!s.raw(o).isEmpty()) filled.add(s.area(o, 0).getBounds2D());
+            if (o.boxLike()) filled.add(o.bounds());
+            else {
+                double[] c = new double[6], last = null;
+                for (var it = o.path().getPathIterator(null, 0.3); !it.isDone(); it.next()) {
+                    int k = it.currentSegment(c);
+                    if (k == java.awt.geom.PathIterator.SEG_LINETO && last != null) lines.add(new double[]{last[0], last[1], c[0], c[1]});
+                    if (k != java.awt.geom.PathIterator.SEG_CLOSE) last = new double[]{c[0], c[1]};
+                }
+            }
+        }
+        List<double[]> way = new ArrayList<>();
+        double[] c = new double[6];
+        for (var it = f.path().getPathIterator(null, 0.05); !it.isDone(); it.next()) {
+            it.currentSegment(c);
+            way.add(new double[]{c[0], c[1]});
+        }
+        int n = way.size(), steps = 0;
+        // Both ends touch what the arrow is about, so they say nothing.
+        for (int i = n / 8; i < n - n / 8; i += Math.max(1, n / 32)) {
+            double x = way.get(i)[0], y = way.get(i)[1];
+            steps++;
+            for (Atom a : atoms) {
+                double d = a.dist(x, y) / unit;
+                sum += Math.exp(-d * d * 8) + 0.15 * Math.exp(-d * d / 2.2);
+            }
+            for (double[] l : lines) {
+                double d = Line2D.ptSegDist(l[0], l[1], l[2], l[3], x, y) / unit;
+                if (d < 1) sum += Math.exp(-d * d * 16);
+            }
+            for (Rectangle2D r : filled) if (r.contains(x, y)) sum += 1.5;
+        }
+        return steps == 0 ? 0 : sum / steps;
     }
 
     // ---- objects -------------------------------------------------------------------------------

@@ -584,6 +584,11 @@ final class Properties extends JDialog {
             if (f.kind == Fig.Kind.ARC) r.put("Curvature, %", number(Math.round(f.bend() * 100), -300, 300, 5, v -> open.forEach(x -> {
                 if (x.kind == Fig.Kind.ARC) x.setBend(v / 100);
             })));
+            if (f.kind == Fig.Kind.ARC) r.put(null, row(button("Choose Side", "Bend to the side with more free space", () -> canvas.edit(() -> open.forEach(x -> {
+                if (x.kind == Fig.Kind.ARC) x.setBend(Math.abs(x.bend()) * Ops.bendSide(canvas.page(), x, Math.abs(x.bend()), 0));
+            }))), button("Other Side", "Bend to the opposite side", () -> canvas.edit(() -> open.forEach(x -> {
+                if (x.kind == Fig.Kind.ARC) x.setBend(-x.bend());
+            })))));
         }
         if (f.kind == Fig.Kind.BRACKETS)
             r.put("Bracket", choice(new String[]{"Square", "Round", "Curly"}, f.bracket.ordinal(), i -> figs.forEach(x -> x.bracket = Fig.Bracket.values()[i])));
@@ -613,6 +618,10 @@ final class Properties extends JDialog {
         tab("Fill", r);
     }
 
+    private JButton onPage(Fig f, Slot s, String name) {
+        return button(name, "On the page, with fonts, sizes, colours and indices", () -> canvas.editText(f, s));
+    }
+
     private void words(List<Fig> figs) {
         Fig f = figs.stream().filter(x -> x.styleNames().contains("family") || !x.boxLike()).findFirst().orElseThrow();
         Rows r = new Rows();
@@ -625,12 +634,14 @@ final class Properties extends JDialog {
             if (f.kind == Fig.Kind.TEXT || f.kind == Fig.Kind.CALLOUT)
                 r.put(null, button("Edit on the Page…", "Fonts, sizes, colours and indices for parts of the text", () -> canvas.editText(f)));
             if (f.kind == Fig.Kind.BRACKETS) {
-                r.put("Lower index", text(f.text, s -> f.text = s));
-                r.put("Upper index", text(f.above, s -> f.above = s));
+                r.put("Lower index", text(f.text, s -> Slot.INDEX.retext(f, s)));
+                r.put("Upper index", text(f.above, s -> Slot.ABOVE.retext(f, s)));
+                r.put(null, row(onPage(f, Slot.INDEX, "Edit Lower…"), onPage(f, Slot.ABOVE, "Edit Upper…")));
             }
             if (!f.boxLike()) {
-                r.put("Text above", area(f.above, 2, s -> f.above = s));
-                r.put("Text below", area(f.below, 2, s -> f.below = s));
+                r.put("Text above", area(f.above, 2, s -> Slot.ABOVE.retext(f, s)));
+                r.put("Text below", area(f.below, 2, s -> Slot.BELOW.retext(f, s)));
+                if (Slot.arrow(f)) r.put(null, row(onPage(f, Slot.ABOVE, "Edit Above…"), onPage(f, Slot.BELOW, "Edit Below…")));
             }
         }
         r.put("Font", font(f.family, s -> {

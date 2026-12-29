@@ -280,4 +280,172 @@ class TextTest {
         assertTrue(Text.raw("⇌", Font.SERIF, 0).shape().getBounds2D().getWidth() > 0.1);
         assertEquals(4, Text.raw("a⇌b", Font.SERIF, 0).at().length);
     }
+
+    private Fig arrow() {
+        Fig f = new Fig(Fig.Kind.LINE, 50, 50, 90, 50);
+        f.head = Fig.Head.END;
+        c.page().figs.add(f);
+        return f;
+    }
+
+    private void press(String action) {
+        c.textEditor().getActionMap().get(action).actionPerformed(null);
+    }
+
+    @Test
+    void arrowTextGoesDownWhileTyping() throws Exception {
+        Fig f = arrow();
+        c.noteTool();
+        assertEquals(Slot.ABOVE, c.textEditor().slot);
+        TextEditor e = type("H2SO4");
+        assertEquals("H_2SO_4", show(e.rich()));
+        type(", 80 °C, pH7");
+        assertEquals("H_2SO_4, 80 °C, pH7", show(e.rich()));
+        press("mb-next");
+        assertEquals(Slot.BELOW, c.textEditor().slot);
+        type("C12 NH4+ SO42- 2 h");
+        assertEquals("C_1_2 NH_4^+ SO_4^2^- 2 h", show(c.textEditor().rich()));
+        c.finishText();
+        assertEquals("H2SO4, 80 °C, pH7", f.above);
+        assertEquals("C_1_2 NH_4^+ SO_4^2^- 2 h", show(Slot.BELOW.rich(f)));
+        assertEquals("H_2SO_4, 80 °C, pH7", show(Slot.ABOVE.rich(f)));
+        // One step takes back one number, and it then stays as it was typed.
+        c.editText(f, Slot.BELOW);
+        c.textEditor().setText("");
+        type("C1");
+        c.textEditor().undo();
+        type("8");
+        assertEquals("C18", show(c.textEditor().rich()));
+        c.finishText();
+        assertEquals("C18", show(Slot.BELOW.rich(f)));
+        Fig g = FileIO.fromBytes(FileIO.toBytes(c.doc())).page().figs.get(0);
+        for (Slot s : Slot.notes(f)) assertEquals(s.rich(f), s.rich(g));
+        assertEquals(f.above, g.above);
+    }
+
+    @Test
+    void arrowTextOfOldFilesLooksTheSame() {
+        Fig f = arrow();
+        f.above = "H2SO4\nEtOH";
+        f.below = "x^{2+}";
+        assertEquals("H_2SO_4\nEtOH", show(Slot.ABOVE.rich(f)));
+        // The last line stands just above the arrow, the first one just below it.
+        double fs = f.fontSize * 0.8;
+        var up = Slot.ABOVE.area(f, 0).getBounds2D();
+        assertEquals(70, up.getCenterX(), 1e-6);
+        assertEquals(50 - 1.6 - fs * 0.2, up.getMaxY() - fs * 0.25, 1e-6);
+        var down = Slot.BELOW.area(f, 0).getBounds2D();
+        assertEquals(50 + 1.6 + fs * 0.85, down.getMinY() + fs * 0.95, 1e-6);
+        // Looking at it changes nothing.
+        c.editText(f, Slot.ABOVE);
+        c.finishText();
+        assertFalse(c.doc().canUndo());
+    }
+
+    @Test
+    void arrowTextsHaveTheirOwnLook() {
+        Fig f = arrow();
+        c.editText(f, Slot.ABOVE);
+        type("abc");
+        c.textEditor().selectAll();
+        c.textEditor().format(m -> m.color(Color.RED).bold(true));
+        c.finishText();
+        assertNull(f.stroke);
+        assertEquals(Color.RED, Slot.ABOVE.rich(f).marks[1].color());
+        f.style("fontSize", 10.0);
+        assertEquals(8, Slot.ABOVE.rich(f).marks[1].size(), 1e-9);
+        Slot.ABOVE.retext(f, "abXc");
+        assertTrue(Slot.ABOVE.rich(f).marks[2].bold());
+        assertEquals("abXc", f.copy().above);
+        assertEquals(f.aboveSpans, f.copy().aboveSpans);
+    }
+
+    @Test
+    void textKeepsClearOfACurvedArrow() {
+        Fig f = new Fig(Fig.Kind.ARC, 20, 50, 60, 50);
+        f.head = Fig.Head.END;
+        f.above = "up";
+        f.below = "down";
+        for (double k : new double[]{0.4, -0.4}) {
+            f.setBend(k);
+            assertFalse(f.path().intersects(Slot.ABOVE.area(f, 0).getBounds2D()));
+            assertFalse(f.path().intersects(Slot.BELOW.area(f, 0).getBounds2D()));
+        }
+        java.util.Collections.swap(f.pts, 0, 1);
+        for (double k : new double[]{0.4, -0.4}) {
+            f.setBend(k);
+            assertFalse(f.path().intersects(Slot.ABOVE.area(f, 0).getBounds2D()));
+        }
+    }
+
+    @Test
+    void bracketsAndTheirIndices() {
+        Fig f = new Fig(Fig.Kind.BRACKETS, 20, 20, 50, 40);
+        f.text = "n";
+        c.page().figs.add(f);
+        c.editText(f, Slot.INDEX);
+        c.textEditor().setText("n+1");
+        press("mb-next");
+        type("ht");
+        c.finishText();
+        assertEquals("n+1", f.text);
+        assertEquals("ht", f.above);
+        assertTrue(Slot.INDEX.area(f, 0).getBounds2D().getMinX() > 50);
+        assertEquals(20, f.frame().x, 1e-9);
+    }
+
+    @Test
+    void cellsAreEditedInTheTable() throws Exception {
+        Fig f = new Fig(Fig.Kind.TABLE, 20, 20, 60, 40);
+        f.text = "a\tb\nc\td";
+        c.page().figs.add(f);
+        assertEquals(Slot.cell(1, 1), Slot.cellAt(f, 55, 38));
+        assertNull(Slot.cellAt(f, 10, 10));
+        c.editText(f, Slot.cell(0, 0));
+        c.textEditor().setText("H2O\nx");
+        press("mb-next");
+        assertEquals("H2O x\tb\nc\td", f.text);
+        c.textEditor().italic();
+        press("mb-down");
+        assertEquals("d", c.textEditor().rich().text);
+        press("mb-next");
+        type("new CO2 ");
+        c.finishText();
+        assertEquals("H2O x\tb\nc\td\nnew CO2 \t", f.text);
+        assertEquals("new CO_2 ", show(Slot.cell(2, 0).rich(f)));
+        assertTrue(Slot.cell(0, 1).rich(f).marks[0].italic());
+        assertFalse(Slot.cell(1, 1).rich(f).marks[0].italic());
+        Fig g = FileIO.fromBytes(FileIO.toBytes(c.doc())).page().figs.get(0);
+        assertEquals(Rich.of(f), Rich.of(g));
+        c.undo(false);
+        assertTrue(c.page().figs.get(0).text.endsWith("d\n"));
+    }
+
+    @Test
+    void curvedArrowsChooseTheFreeSide() throws Exception {
+        // From one bond of benzene to the next one: it must not run over the atom between them.
+        Page p = Chem.fromSmiles("c1ccccc1");
+        for (List<Atom> r : p.rings()) for (int i = 0; i < 6; i++) {
+            Atom a = r.get(i), b = r.get((i + 1) % 6), d = r.get((i + 2) % 6);
+            for (int way = 0; way < 2; way++) {
+                Fig f = way == 0 ? new Fig(Fig.Kind.ARC, (a.x + b.x) / 2, (a.y + b.y) / 2, (b.x + d.x) / 2, (b.y + d.y) / 2)
+                        : new Fig(Fig.Kind.ARC, (b.x + d.x) / 2, (b.y + d.y) / 2, (a.x + b.x) / 2, (a.y + b.y) / 2);
+                f.setBend(0.5 * Ops.bendSide(p, f, 0.5, 0));
+                assertTrue(f.pts.get(2).distance(b.x, b.y) > a.dist(b.x, b.y) / 2, i + "/" + way);
+            }
+        }
+        // On an empty page it bulges upwards, whichever way it was drawn.
+        for (double[] q : new double[][]{{0, 0, 30, 0}, {30, 0, 0, 0}, {0, 10, 30, 0}}) {
+            Fig f = new Fig(Fig.Kind.ARC, q);
+            f.setBend(0.35 * Ops.bendSide(new Page(), f, 0.35, 0));
+            assertTrue(f.pts.get(2).y < (q[1] + q[3]) / 2);
+        }
+        // Something above sends it below.
+        Page over = new Page();
+        Fig t = new Fig(Fig.Kind.TEXT, 5, -12, 25, -2);
+        over.figs.add(t);
+        Fig f = new Fig(Fig.Kind.ARC, 0, 0, 30, 0);
+        assertEquals(-1, Ops.bendSide(over, f, 0.35, 0));
+        assertTrue(c.arcAuto);
+    }
 }
