@@ -310,6 +310,48 @@ class FeatureTest {
         assertEquals(0, Chem.stereoisomers(Chem.selection(smiles("CCO"))).size());
     }
 
+    private static Set<String> tautomers(String of) throws Exception {
+        Set<String> l = new HashSet<>();
+        for (Page p : Chem.tautomers(Chem.selection(smiles(of)))) assertTrue(l.add(Chem.smiles(Chem.selection(p))), "twice in the list");
+        return l;
+    }
+
+    private static String same(String s) throws Exception {
+        return Chem.smiles(Chem.selection(smiles(s)));
+    }
+
+    /** A moving double bond used to keep its E/Z configuration and the search ended with an error. */
+    @Test
+    void tautomersOfConfiguredMolecules() throws Exception {
+        for (String s : List.of("C/C(O)=C/C=C", "C/C(O)=C\\C=C")) assertEquals(Set.of(same("CC(=O)CC=C"), same("CC(=O)C=CC"), same("C=C(O)CC=C"), same("C=C(O)C=CC")), tautomers(s));
+        assertTrue(tautomers("C/C(O)=C/C(C)=O").contains(same("CC(=O)CC(C)=O")));
+        assertEquals(Set.of(same("C=CC=CO"), same("C=CCC=O")), tautomers("C/C=C/C=O"));
+        // what the hydrogen does not touch stays as drawn, what it does is lost
+        assertTrue(tautomers("C/C(O)=C/C[C@H](F)Cl").contains(same("CC(=O)CC[C@H](F)Cl")));
+        assertTrue(tautomers("C/C=C/CCC(C)=O").contains(same("C/C=C/CC=C(C)O")));
+        assertTrue(tautomers("CC[C@H](C)C(C)=O").contains(same("CCC(C)=C(C)O")));
+    }
+
+    /** Pyruvic acid and its enol, which the generator of CDK misses. */
+    @Test
+    void enols() throws Exception {
+        assertEquals(Set.of(same("CC(=O)C(=O)O")), tautomers("C=C(O)C(=O)O"));
+        assertEquals(Set.of(same("C=C(O)C(=O)O")), tautomers("CC(=O)C(=O)O"));
+        assertEquals(Set.of(same("C=C(O)C")), tautomers("CC(C)=O"));
+        assertEquals(Set.of(same("CC=O")), tautomers("C=CO"));
+        assertTrue(tautomers("Oc1ccncc1").contains(same("O=c1cc[nH]cc1")));
+        for (String s : List.of("CCO", "CC(O)=O", "CCOC(C)=O", "CC=CC", "c1ccccc1", "CC(C)C(O)O")) assertEquals(Set.of(), tautomers(s), s);
+    }
+
+    @Test
+    void tautomersOfBigMolecules() {
+        assertTimeoutPreemptively(java.time.Duration.ofSeconds(30), () -> {
+            Set<String> glucose = tautomers("OC[C@@H](O)[C@@H](O)[C@H](O)[C@@H](O)C=O");
+            assertTrue(glucose.contains(same("OC[C@@H](O)[C@@H](O)[C@H](O)C(=O)CO")), "fructose in " + glucose);
+            assertTrue(tautomers("CC(=O)NCC(=O)NCC(=O)NCC(=O)NCC(=O)NCC(=O)NCC(=O)NC").contains(same("CC(O)=NCC(=O)NCC(=O)NCC(=O)NCC(=O)NCC(=O)NCC(=O)NC")));
+        });
+    }
+
     @Test
     void checking() throws Exception {
         List<Atom> where = new ArrayList<>();

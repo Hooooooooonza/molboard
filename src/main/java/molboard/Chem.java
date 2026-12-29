@@ -543,24 +543,157 @@ final class Chem {
 
     // ---- isomers and checks --------------------------------------------------------------------
 
+    private static final String PLACE = "molboard.place";
+
     /** Tautomers of one molecule, the drawn form left out; laid out like the original where possible. */
     static List<Page> tautomers(IAtomContainer m) throws Exception {
         if (m.isEmpty()) return List.of();
         IAtomContainer c = m.clone();
         AtomContainerManipulator.percieveAtomTypesAndConfigureAtoms(c);
-        String self = smiles(m.clone());
+        for (int i = 0; i < c.getAtomCount(); i++) c.getAtom(i).setProperty(PLACE, i);
+        // The generator moves double bonds but not the configurations on them, so it gets none and they are put back afterwards.
+        c.setStereoElements(List.of());
+        String self = smiles(c.clone());
         Map<String, IAtomContainer> found = new LinkedHashMap<>();
-        for (int mode : new int[]{0, org.openscience.cdk.tautomers.InChITautomerGenerator.KETO_ENOL})
+        for (int mode : new int[]{0, org.openscience.cdk.tautomers.InChITautomerGenerator.KETO_ENOL}) {
+            if (tooMany(c, mode != 0)) continue;
             for (IAtomContainer t : new org.openscience.cdk.tautomers.InChITautomerGenerator(mode).getTautomers(c.clone())) {
-                String s = smiles(t.clone());
-                if (!s.equals(self)) found.putIfAbsent(s, t);
+                configure(t, m);
+                found.putIfAbsent(smiles(t.clone()), t);
             }
+        }
+        shifts(c, m, found); // the generator knows only some of the keto and enol forms
         List<Page> out = new ArrayList<>();
-        for (String s : found.keySet()) {
-            out.add(fromSmiles(s));
+        for (Map.Entry<String, IAtomContainer> e : found.entrySet()) {
+            e.getValue().setStereoElements(List.of());
+            if (smiles(e.getValue()).equals(self)) continue; // the drawn one
+            out.add(fromSmiles(e.getKey()));
             if (out.size() == 200) break;
         }
         return out;
+    }
+
+    /** The generator tries every placement of the mobile hydrogens, which would take it hours for sugars or longer peptides. */
+    private static boolean tooMany(IAtomContainer c, boolean ketoEnol) throws Exception {
+        var options = new io.github.dan2097.jnainchi.InchiOptions.InchiOptionsBuilder();
+        if (ketoEnol) options.withFlag(io.github.dan2097.jnainchi.InchiFlag.KET, io.github.dan2097.jnainchi.InchiFlag.OneFiveT);
+        String inchi = InChIGeneratorFactory.getInstance().getInChIGenerator(c.clone(), options.build()).getInchi();
+        if (inchi == null) return true;
+        int hydrogens = 0, places = 0;
+        // groups like (H2,4,6): two hydrogens shared by the atoms 4 and 6
+        var g = java.util.regex.Pattern.compile("\\(H(\\d*)-?((?:,\\d+)+)\\)").matcher(inchi);
+        while (g.find()) {
+            hydrogens += g.group(1).isEmpty() ? 1 : Integer.parseInt(g.group(1));
+            places += (int) g.group(2).chars().filter(x -> x == ',').count();
+        }
+        double[] ways = new double[hydrogens + 1]; // of placing so many hydrogens, two on an atom at most
+        ways[0] = 1;
+        for (int i = 0; i < places; i++)
+            for (int h = hydrogens; h > 0; h--) ways[h] += ways[h - 1] + (h > 1 ? ways[h - 2] : 0);
+        return Arrays.stream(ways).sum() > 7000;
+    }
+
+    /**
+     * Tautomers found by moving one hydrogen at a time, H–X–Y=Z to X=Y–Z–H or, along conjugated bonds, H–X–Y=V–W=Z to X=Y–V=W–Z–H.
+     * At least one end is not carbon.
+     */
+    private static void shifts(IAtomContainer start, IAtomContainer original, Map<String, IAtomContainer> found) throws Exception {
+        Deque<IAtomContainer> open = new ArrayDeque<>(List.of(start));
+        Set<String> seen = new HashSet<>(Set.of(smiles(start.clone())));
+        while (!open.isEmpty() && found.size() <= 200) {
+            IAtomContainer c = open.poll(), flags = c.clone();
+            new Aromaticity(ElectronDonation.daylight(), Cycles.or(Cycles.all(6), Cycles.relevant())).apply(flags);
+            for (List<IBond> way : ways(c, flags)) {
+                IAtomContainer t = c.clone();
+                for (IBond b : way) t.getBond(b.getIndex()).setOrder(b.getOrder() == IBond.Order.DOUBLE ? IBond.Order.SINGLE : IBond.Order.DOUBLE);
+                IAtom from = t.getAtom(end(way.get(0), way.get(1)).getIndex()), to = t.getAtom(end(way.getLast(), way.get(way.size() - 2)).getIndex());
+                from.setImplicitHydrogenCount(from.getImplicitHydrogenCount() - 1);
+                to.setImplicitHydrogenCount(to.getImplicitHydrogenCount() + 1);
+                if (!seen.add(smiles(t.clone()))) continue;
+                open.add(t);
+                IAtomContainer done = t.clone();
+                configure(done, original);
+                found.putIfAbsent(smiles(done.clone()), done);
+            }
+        }
+    }
+
+    /** The atom of a bond which the neighbouring bond of a chain does not share. */
+    private static IAtom end(IBond b, IBond next) {
+        return next.contains(b.getBegin()) ? b.getEnd() : b.getBegin();
+    }
+
+    /** Chains of bonds along which a hydrogen can move, from the atom that has it to the one that gets it. */
+    private static List<List<IBond>> ways(IAtomContainer c, IAtomContainer flags) {
+        List<List<IBond>> l = new ArrayList<>();
+        for (IAtom x : c.atoms()) {
+            if (!movable(x) || x.getImplicitHydrogenCount() == 0) continue;
+            boolean saturated = true, carbon = x.getAtomicNumber() == IElement.C;
+            for (IBond b : x.bonds()) saturated &= b.getOrder() == IBond.Order.SINGLE;
+            if (!saturated) continue;
+            for (IBond e : x.bonds()) {
+                IAtom y = e.getOther(x);
+                if (y.getAtomicNumber() != IElement.C) continue;
+                for (IBond d : y.bonds()) {
+                    if (d.getOrder() != IBond.Order.DOUBLE) continue;
+                    IAtom v = d.getOther(y);
+                    if (!movable(v)) continue;
+                    boolean ring = flags.getBond(d.getIndex()).isAromatic(), toCarbon = v.getAtomicNumber() == IElement.C;
+                    if (!(carbon && (toCarbon || acid(y, v))) && !(toCarbon && ring)) l.add(List.of(e, d));
+                    for (IBond f : v.bonds()) {
+                        IAtom w = f.getOther(v);
+                        if (f == d || f.getOrder() != IBond.Order.SINGLE || w == x || w.getAtomicNumber() != IElement.C) continue;
+                        for (IBond g : w.bonds()) {
+                            IAtom z = g.getOther(w);
+                            if (g.getOrder() != IBond.Order.DOUBLE || z == x || z == y || !movable(z)) continue;
+                            boolean ring2 = flags.getBond(g.getIndex()).isAromatic(), toCarbon2 = z.getAtomicNumber() == IElement.C;
+                            if (carbon && (toCarbon2 || acid(w, z))) continue;
+                            if ((ring || ring2) && !(ring && ring2 && !toCarbon2)) continue; // keeps aromatic rings
+                            l.add(List.of(e, d, f, g));
+                        }
+                    }
+                }
+            }
+        }
+        return l;
+    }
+
+    /** Is this the carbon of an acid, ester or amide? These hardly form enols. */
+    private static boolean acid(IAtom y, IAtom z) {
+        for (IBond b : y.bonds()) if (b.getOther(y) != z && b.getOther(y).getAtomicNumber() != IElement.C && b.getOther(y).getAtomicNumber() != IElement.H) return true;
+        return false;
+    }
+
+    private static boolean movable(IAtom a) {
+        return a.getFormalCharge() == 0 && switch (a.getAtomicNumber()) {
+            case IElement.C, IElement.N, IElement.O, IElement.S -> true;
+            default -> false;
+        };
+    }
+
+    /** Gives a tautomer the configurations of the drawn molecule which the moved hydrogens and bonds left alone. */
+    private static void configure(IAtomContainer t, IAtomContainer original) {
+        IAtom[] at = new IAtom[original.getAtomCount()];
+        for (IAtom a : t.atoms()) if (a.getProperty(PLACE) instanceof Integer i) at[i] = a;
+        Map<IAtom, IAtom> am = new HashMap<>();
+        Map<IBond, IBond> bm = new HashMap<>();
+        for (IAtom a : original.atoms()) if (at[a.getIndex()] != null) am.put(a, at[a.getIndex()]);
+        for (IBond b : original.bonds()) {
+            IAtom x = am.get(b.getBegin()), y = am.get(b.getEnd());
+            IBond n = x == null || y == null ? null : t.getBond(x, y);
+            if (n != null) bm.put(b, n);
+        }
+        List<IStereoElement> kept = new ArrayList<>();
+        for (IStereoElement<?, ?> e : original.stereoElements()) {
+            List<IAtom> ends = e.getFocus() instanceof IBond b ? List.of(b.getBegin(), b.getEnd()) : e.getFocus() instanceof IAtom a ? List.of(a) : List.of();
+            boolean same = !ends.isEmpty();
+            for (IAtom a : ends) {
+                same &= am.containsKey(a) && Objects.equals(a.getImplicitHydrogenCount(), am.get(a).getImplicitHydrogenCount());
+                for (IBond b : a.bonds()) same &= bm.containsKey(b) && b.getOrder() == bm.get(b).getOrder();
+            }
+            if (same) kept.add(e.map(am, bm));
+        }
+        t.setStereoElements(kept);
     }
 
     private record Center(int index, boolean bond) {}
