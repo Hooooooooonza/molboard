@@ -373,7 +373,10 @@ final class MainWindow extends JFrame implements Canvas.Host {
         zoomBox.setMaximumSize(new Dimension(120, 28));
         zoomBox.setPreferredSize(new Dimension(120, 26));
         zoomBox.addActionListener(e -> {
-            if (!zooming) run(this::applyZoom);
+            if (!zooming) run(() -> {
+                applyZoom();
+                if (zoomBox.getSelectedIndex() < 2) toPage();
+            });
         });
         general.add(zoomBox);
         general.addSeparator();
@@ -1141,9 +1144,17 @@ final class MainWindow extends JFrame implements Canvas.Host {
 
     // ---- zoom ----------------------------------------------------------------------------------
 
+    /** Moves the view sideways to the page, away from things lying next to it. */
+    private void toPage() {
+        JViewport v = scroll.getViewport();
+        canvas.look(v, new Point((int) ((canvas.left - Canvas.PAD) * canvas.zoom), v.getViewPosition().y));
+    }
+
     private void applyZoom() {
         Dimension v = scroll.getViewport().getExtentSize();
         if (v.width < 50) return;
+        Point o = scroll.getViewport().getViewPosition();
+        double x = canvas.toMmX(o.x), y = canvas.toMmY(o.y);
         Doc d = canvas.doc();
         Object s = zoomBox.getSelectedItem();
         double w = v.width / (d.width + 2 * Canvas.PAD);
@@ -1155,6 +1166,7 @@ final class MainWindow extends JFrame implements Canvas.Host {
             } catch (NumberFormatException e) {
                 // keep the current zoom
             }
+        canvas.look(scroll.getViewport(), new Point((int) Math.round((x + canvas.left) * canvas.zoom), (int) Math.round((y + canvas.top) * canvas.zoom)));
         syncRulers();
     }
 
@@ -1176,18 +1188,24 @@ final class MainWindow extends JFrame implements Canvas.Host {
         zoomBox.setSelectedItem(Math.round(canvas.zoom / SCREEN * 100) + " %");
         zooming = false;
         scroll.validate();
-        int nx = (int) ((x + Canvas.PAD) * canvas.zoom - at.x), ny = (int) ((y + Canvas.PAD) * canvas.zoom - at.y);
+        int nx = (int) ((x + canvas.left) * canvas.zoom - at.x), ny = (int) ((y + canvas.top) * canvas.zoom - at.y);
         v.setViewPosition(new Point(Math.max(0, Math.min(nx, canvas.getWidth() - v.getWidth())), Math.max(0, Math.min(ny, canvas.getHeight() - v.getHeight()))));
         syncRulers();
     }
+
+    private final Swipe.Lock lock = new Swipe.Lock();
+    private double rest;
 
     private void wheel(MouseWheelEvent e) {
         if (e.isControlDown()) {
             zoomBy(Math.pow(1.12, -e.getPreciseWheelRotation()), SwingUtilities.convertPoint(scroll, e.getPoint(), scroll.getViewport()));
             return;
         }
+        if (!lock.allows(e.isShiftDown(), e.getPreciseWheelRotation(), e.getWhen())) return;
         JScrollBar b = e.isShiftDown() ? scroll.getHorizontalScrollBar() : scroll.getVerticalScrollBar();
-        b.setValue(b.getValue() + (int) (e.getPreciseWheelRotation() * 70));
+        double way = e.getPreciseWheelRotation() * 70 + rest; // touchpads on Windows send parts of a pixel
+        b.setValue(b.getValue() + (int) way);
+        rest = way - (int) way;
     }
 
     // ---- documents and files -------------------------------------------------------------------
@@ -2244,7 +2262,7 @@ final class MainWindow extends JFrame implements Canvas.Host {
 
                 View
                   Ctrl + wheel              zoom
-                  Shift + wheel             scroll sideways
+                  Shift + wheel             scroll sideways; also two fingers on a touchpad
 
                 Text
                   Click / Drag              type / draw a box in which the lines are broken

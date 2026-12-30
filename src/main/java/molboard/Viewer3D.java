@@ -420,6 +420,7 @@ final class Viewer3D extends JFrame {
 
                 @Override
                 public void mouseWheelMoved(MouseWheelEvent e) {
+                    if (e.isShiftDown()) return; // two fingers moving sideways
                     zoom(Math.pow(1.12, -e.getPreciseWheelRotation()));
                 }
             };

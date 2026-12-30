@@ -50,6 +50,10 @@ final class Canvas extends JComponent {
 
     /** Desk visible around the sheet, mm. */
     static final double PAD = 6;
+    /** Free space next to something that lies outside the page, and how far from the page it is followed. */
+    private static final double ROOM = 40, FAR = 2000;
+    /** What can be seen around the page, in mm: the usual edge, or as much as the things lying there need. */
+    double left = PAD, top = PAD, right = PAD, bottom = PAD;
 
     private Doc doc;
     private final Host host;
@@ -208,9 +212,39 @@ final class Canvas extends JComponent {
     }
 
     void updateSize() {
-        setPreferredSize(new Dimension((int) ((doc.width + 2 * PAD) * zoom), (int) ((doc.height + 2 * PAD) * zoom)));
+        double x = left, y = top;
+        if (editor == null) {
+            Rectangle2D b = page().bounds(false);
+            left = room(b == null ? 0 : -b.getMinX());
+            top = room(b == null ? 0 : -b.getMinY());
+            right = room(b == null ? 0 : b.getMaxX() - doc.width);
+            bottom = room(b == null ? 0 : b.getMaxY() - doc.height);
+        }
+        setPreferredSize(new Dimension((int) ((left + doc.width + right) * zoom), (int) ((top + doc.height + bottom) * zoom)));
         revalidate();
         repaint();
+        if (!(getParent() instanceof JViewport v)) return;
+        if (v.getParent() instanceof JScrollPane s)
+            for (JViewport ruler : new JViewport[]{s.getColumnHeader(), s.getRowHeader()})
+                if (ruler != null && ruler.getView() != null) {
+                    ruler.getView().revalidate();
+                    ruler.getView().repaint();
+                }
+        if (left == x && top == y) return;
+        // The page stays where it was on the screen.
+        Point p = v.getViewPosition();
+        p.translate((int) Math.round((left - x) * zoom), (int) Math.round((top - y) * zoom));
+        look(v, p);
+    }
+
+    private static double room(double out) {
+        return out > 0 ? Math.min(FAR, out) + ROOM : PAD;
+    }
+
+    /** Scrolls to the given point as far as possible, right after a change of the size. */
+    void look(JViewport v, Point p) {
+        if (v.getParent() != null) v.getParent().validate();
+        v.setViewPosition(new Point(Math.max(0, Math.min(p.x, getWidth() - v.getWidth())), Math.max(0, Math.min(p.y, getHeight() - v.getHeight()))));
     }
 
     void setZoom(double z) {
@@ -220,11 +254,11 @@ final class Canvas extends JComponent {
     }
 
     double toMmX(double x) {
-        return x / zoom - PAD;
+        return x / zoom - left;
     }
 
     double toMmY(double y) {
-        return y / zoom - PAD;
+        return y / zoom - top;
     }
 
     void goTo(int page) {
@@ -255,6 +289,7 @@ final class Canvas extends JComponent {
     void changed() {
         page().reindex();
         stale = true;
+        updateSize();
         host.documentChanged();
         host.selectionChanged();
         repaint();
@@ -1188,7 +1223,7 @@ final class Canvas extends JComponent {
         TextEditor e = editor;
         e.resized = () -> {
             if (editor != e) return;
-            double x = (e.left() + PAD) * zoom, y = (e.top() + PAD) * zoom;
+            double x = (e.left() + left) * zoom, y = (e.top() + top) * zoom;
             int x0 = (int) Math.floor(x), y0 = (int) Math.floor(y), m = TextEditor.EDGE;
             e.offX = x - x0;
             e.offY = y - y0;
@@ -1456,7 +1491,7 @@ final class Canvas extends JComponent {
         g.fillRect(0, 0, getWidth(), getHeight());
         g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
         g.scale(zoom, zoom);
-        g.translate(PAD, PAD);
+        g.translate(left, top);
         g.setColor(new Color(0, 0, 0, 50));
         // Only the parts of the shadow that can be seen; filling all of it is slow.
         g.fill(new Rectangle2D.Double(doc.width, 0.6, 0.6, doc.height));

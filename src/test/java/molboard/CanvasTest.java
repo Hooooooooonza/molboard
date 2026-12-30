@@ -39,8 +39,74 @@ class CanvasTest {
 
     void send(int id, double x, double y, int button, int clicks) {
         int m = mods | (button == 3 ? InputEvent.BUTTON3_DOWN_MASK : button == 1 && id != MouseEvent.MOUSE_RELEASED ? InputEvent.BUTTON1_DOWN_MASK : 0);
-        c.dispatchEvent(new MouseEvent(c, id, 0, m, (int) Math.round((x + Canvas.PAD) * c.zoom), (int) Math.round((y + Canvas.PAD) * c.zoom), clicks, false, button));
+        c.dispatchEvent(new MouseEvent(c, id, 0, m, (int) Math.round((x + c.left) * c.zoom), (int) Math.round((y + c.top) * c.zoom), clicks, false, button));
         c.paint(new BufferedImage(1200, 1500, BufferedImage.TYPE_INT_RGB).createGraphics());
+    }
+
+    /** The area that can be scrolled to follows what lies next to the page, and the page stays in place on the screen. */
+    @Test
+    void roomNextToThePage() {
+        javax.swing.JScrollPane s = new javax.swing.JScrollPane(c);
+        s.setSize(400, 300);
+        s.doLayout();
+        c.setZoom(5);
+        s.validate();
+        var v = s.getViewport();
+        int width = c.getPreferredSize().width, height = c.getPreferredSize().height;
+        v.setViewPosition(new java.awt.Point(100, 200));
+        double x = c.toMmX(100), y = c.toMmY(200);
+        c.edit(() -> c.page().atoms.add(new Atom("C", c.doc().width + 50, 100)));
+        assertEquals(width + (50 + 40 - Canvas.PAD) * 5, c.getPreferredSize().width, 1.01);
+        assertEquals(height, c.getPreferredSize().height);
+        c.edit(() -> c.page().atoms.add(new Atom("C", -30, -20)));
+        assertEquals(70, c.left);
+        assertEquals(60, c.top);
+        assertEquals(x, c.toMmX(v.getViewPosition().x), 0.21);
+        assertEquals(y, c.toMmY(v.getViewPosition().y), 0.21);
+        c.setTool(Tool.SELECT);
+        click(-30, -20);
+        assertTrue(c.page().atoms.get(1).sel, "what lies there can be clicked");
+        c.undo(false);
+        c.undo(false);
+        assertEquals(width, c.getPreferredSize().width);
+        assertEquals(x, c.toMmX(v.getViewPosition().x), 0.21);
+        assertEquals(y, c.toMmY(v.getViewPosition().y), 0.21);
+    }
+
+    /** Java refuses to make an event of the button 4 without a screen. */
+    private MouseEvent button(int id, int keys, int button) {
+        return new MouseEvent(c, id, 7, keys, 11, 12, 1, false, 0) {
+            @Override
+            public int getButton() {
+                return button;
+            }
+        };
+    }
+
+    @Test
+    void swipesSideways() {
+        var w = (java.awt.event.MouseWheelEvent) Swipe.translate(button(MouseEvent.MOUSE_PRESSED, 0, 4));
+        assertEquals(-1, w.getWheelRotation());
+        assertTrue(w.isShiftDown());
+        assertEquals(11, w.getX());
+        assertEquals(1, ((java.awt.event.MouseWheelEvent) Swipe.translate(button(MouseEvent.MOUSE_PRESSED, 0, 5))).getWheelRotation());
+        assertNull(Swipe.translate(button(MouseEvent.MOUSE_RELEASED, 0, 5)));
+        assertNull(Swipe.translate(button(MouseEvent.MOUSE_PRESSED, InputEvent.CTRL_DOWN_MASK, 5)));
+        for (int b : new int[]{1, 2, 3, 6, 7}) {
+            MouseEvent e = button(MouseEvent.MOUSE_PRESSED, 0, b);
+            assertSame(e, Swipe.translate(e));
+        }
+        assertSame(w, Swipe.translate(w));
+
+        Swipe.Lock l = new Swipe.Lock();
+        assertTrue(l.allows(false, 1, 1000));
+        assertFalse(l.allows(true, 1, 1020), "a shaky finger");
+        assertTrue(l.allows(false, 1, 1040));
+        assertFalse(l.allows(true, -1, 1060));
+        assertFalse(l.allows(true, -1, 1080));
+        assertTrue(l.allows(true, -1, 1100), "it really turned");
+        assertTrue(l.allows(true, -1, 1120));
+        assertTrue(l.allows(false, 1, 1500), "a new movement");
     }
 
     void click(double x, double y) {

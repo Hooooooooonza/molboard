@@ -23,6 +23,7 @@ public final class Main {
         } catch (ReflectiveOperationException | RuntimeException e) {
             // cosmetic only
         }
+        Swipe.install();
         SwingUtilities.invokeLater(() -> {
             theme();
             MainWindow w = new MainWindow();

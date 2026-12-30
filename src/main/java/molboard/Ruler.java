@@ -27,10 +27,14 @@ final class Ruler extends JComponent {
         g.fillRect(0, 0, getWidth(), getHeight());
         g.setColor(UIManager.getColor("Label.foreground"));
         g.setFont(getFont() == null ? g.getFont().deriveFont(9.5f) : getFont().deriveFont(9.5f));
-        double z = canvas.zoom, len = vertical ? canvas.doc().height : canvas.doc().width;
+        double z = canvas.zoom, len = vertical ? canvas.doc().height : canvas.doc().width,
+                before = vertical ? canvas.top : canvas.left, after = vertical ? canvas.bottom : canvas.right;
         int step = z < 2 ? 50 : z < 5 ? 20 : 10, minor = z < 3 ? 10 : z < 5 ? 5 : 1;
-        for (int i = 0; i <= len; i += minor) {
-            int p = (int) Math.round((i + Canvas.PAD) * z), size = i % step == 0 ? 10 : i % 5 == 0 ? 6 : 3;
+        // Next to the page only when something is there.
+        int first = before > Canvas.PAD ? -(int) (before / minor) * minor : 0;
+        if (after > Canvas.PAD) len += after;
+        for (int i = first; i <= len; i += minor) {
+            int p = (int) Math.round((i + before) * z), size = i % step == 0 ? 10 : i % 5 == 0 ? 6 : 3;
             if (vertical) g.drawLine(getWidth() - size, p, getWidth(), p);
             else g.drawLine(p, getHeight() - size, p, getHeight());
             if (i % step == 0) {
